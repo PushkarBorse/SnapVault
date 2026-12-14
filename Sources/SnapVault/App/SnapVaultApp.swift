@@ -25,7 +25,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private let scrollService = ScrollCaptureService()
 
     func applicationDidFinishLaunching(_ notification: Notification) {
-        NSApp.setActivationPolicy(.accessory)
+        NSApp.setActivationPolicy(.regular)
         setupStatusItem()
         setupHotKeys()
         // Open editor window on initial launch so the user immediately sees their library.
@@ -35,6 +35,21 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
         showEditorWindow()
         return true
+    }
+
+    func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool {
+        false
+    }
+
+    func applicationDockMenu(_ sender: NSApplication) -> NSMenu? {
+        let menu = NSMenu()
+        menu.addItem(makeMenuItem(title: "Region Capture", key: "", action: #selector(triggerRegionCapture)))
+        menu.addItem(makeMenuItem(title: "Scroll Capture", key: "", action: #selector(triggerScrollCapture)))
+        menu.addItem(makeMenuItem(title: "Full Screen Capture", key: "", action: #selector(triggerFullScreenCapture)))
+        menu.addItem(.separator())
+        menu.addItem(makeMenuItem(title: "Open Editor & Library", key: "", action: #selector(openEditorMenuAction)))
+        menu.addItem(makeMenuItem(title: "Open Captures Folder", key: "", action: #selector(openFolderMenuAction)))
+        return menu
     }
 
     private func setupStatusItem() {

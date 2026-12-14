@@ -82,6 +82,27 @@ struct EditorCanvasView: View {
                     .shadow(color: .black.opacity(0.28), radius: 10, y: 4)
                     .contentShape(Rectangle())
                     .gesture(makeDragGesture(displaySize: displaySize))
+                    .contextMenu {
+                        Button("Copy Image") {
+                            store.copyToClipboard(item)
+                        }
+                        Button("Save As…") {
+                            store.exportPNG(item)
+                        }
+                        Button("Reveal in Finder") {
+                            store.revealInFinder(item)
+                        }
+                        if item.cropRect != nil {
+                            Divider()
+                            Button("Reset Crop") {
+                                store.resetCrop(item.id)
+                            }
+                        }
+                        Divider()
+                        Button("Delete", role: .destructive) {
+                            store.delete(item)
+                        }
+                    }
                 } else {
                     Text("Unable to load screenshot image.")
                         .foregroundStyle(.secondary)

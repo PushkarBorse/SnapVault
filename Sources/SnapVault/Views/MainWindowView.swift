@@ -236,7 +236,7 @@ struct MainWindowView: View {
                             store.selectedID = item.id
                         }
                         .contextMenu {
-                            Button("Copy PNG") { store.copyToClipboard(item) }
+                            Button("Copy Image") { store.copyToClipboard(item) }
                             Button("Save As…") { store.exportPNG(item) }
                             Button("Reveal in Finder") { store.revealInFinder(item) }
                             Divider()

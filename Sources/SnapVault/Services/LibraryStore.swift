@@ -197,11 +197,13 @@ final class LibraryStore: ObservableObject {
 
         let pb = NSPasteboard.general
         pb.clearContents()
-        pb.setData(png, forType: .png)
-        if let nsImage = NSImage(data: png) {
-            pb.writeObjects([nsImage])
+        let pbItem = NSPasteboardItem()
+        pbItem.setData(png, forType: .png)
+        if let tiff = NSImage(data: png)?.tiffRepresentation {
+            pbItem.setData(tiff, forType: .tiff)
         }
-        showToast("Copied PNG to clipboard")
+        pb.writeObjects([pbItem])
+        showToast("Copied image to clipboard")
     }
 
     func exportPNG(_ item: CaptureItem) {
