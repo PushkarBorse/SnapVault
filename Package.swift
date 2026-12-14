@@ -19,6 +19,8 @@ let package = Package(
                 .linkedFramework("ScreenCaptureKit"),
                 .linkedFramework("CoreGraphics"),
                 .linkedFramework("CoreImage"),
+                .linkedFramework("ImageIO"),
+                .linkedFramework("ServiceManagement"),
                 .linkedFramework("Carbon")
             ]
         )

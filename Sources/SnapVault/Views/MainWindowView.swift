@@ -3,9 +3,11 @@ import SwiftUI
 struct MainWindowView: View {
     @ObservedObject var store: LibraryStore
     @ObservedObject var editorState: EditorState
+    @ObservedObject var settings: AppSettings
     let onRegionCapture: () -> Void
     let onScrollCapture: () -> Void
     let onFullScreenCapture: () -> Void
+    let onOpenSettings: () -> Void
 
     var body: some View {
         VStack(spacing: 0) {
@@ -17,6 +19,7 @@ struct MainWindowView: View {
                     EditorCanvasView(
                         store: store,
                         editorState: editorState,
+                        settings: settings,
                         item: item
                     )
                 } else {
@@ -54,19 +57,19 @@ struct MainWindowView: View {
                     Label("Region", systemImage: "viewfinder")
                 }
                 .buttonStyle(.borderedProminent)
-                .help("Region Capture (⌃⇧S)")
+                .help("Region Capture (\(settings.combo(for: .regionCapture).displayString))")
 
                 Button(action: onScrollCapture) {
                     Label("Scroll", systemImage: "arrow.up.and.down.text.horizontal")
                 }
                 .buttonStyle(.bordered)
-                .help("Scroll Capture (⌃⇧4)")
+                .help("Scroll Capture (\(settings.combo(for: .scrollCapture).displayString))")
 
                 Button(action: onFullScreenCapture) {
                     Label("Screen", systemImage: "macwindow")
                 }
                 .buttonStyle(.bordered)
-                .help("Full Screen Capture (⌃⇧2)")
+                .help("Full Screen Capture (\(settings.combo(for: .fullScreenCapture).displayString))")
             }
 
             Divider().frame(height: 22)
@@ -165,13 +168,13 @@ struct MainWindowView: View {
                     .help("Copy flattened PNG to clipboard (⌘C)")
 
                     Button {
-                        store.exportPNG(item)
+                        store.exportImage(item, defaultFormat: settings.defaultExportFormat, quality: settings.exportQuality)
                     } label: {
                         Label("Save As", systemImage: "square.and.arrow.down")
                     }
                     .buttonStyle(.bordered)
                     .keyboardShortcut("s", modifiers: [.command])
-                    .help("Export PNG (⌘S)")
+                    .help("Export as PNG, JPEG, WebP, or PDF (⌘S)")
 
                     Button {
                         store.revealInFinder(item)
@@ -182,6 +185,12 @@ struct MainWindowView: View {
                     .help("Reveal in Finder")
                 }
             }
+
+            Button(action: onOpenSettings) {
+                Image(systemName: "gearshape")
+            }
+            .buttonStyle(.borderless)
+            .help("Settings (⌘,)")
 
             Button {
                 withAnimation(.easeInOut(duration: 0.15)) {
@@ -237,7 +246,16 @@ struct MainWindowView: View {
                         }
                         .contextMenu {
                             Button("Copy Image") { store.copyToClipboard(item) }
-                            Button("Save As…") { store.exportPNG(item) }
+                            Button("Save As…") {
+                                store.exportImage(item, defaultFormat: settings.defaultExportFormat, quality: settings.exportQuality)
+                            }
+                            Menu("Export As") {
+                                ForEach(ExportFormat.allCases) { format in
+                                    Button(format.rawValue) {
+                                        store.exportImage(item, defaultFormat: format, quality: settings.exportQuality)
+                                    }
+                                }
+                            }
                             Button("Reveal in Finder") { store.revealInFinder(item) }
                             Divider()
                             Button("Delete", role: .destructive) { store.delete(item) }
@@ -259,7 +277,7 @@ struct MainWindowView: View {
                 .foregroundStyle(.secondary)
             Text("No Screenshots Yet")
                 .font(.title2.bold())
-            Text("Press ⌃⇧S for Region Capture, ⌃⇧4 for Scroll Capture, or ⌃⇧2 for Full Screen.\nAll captures auto-save to ~/Pictures/SnapVault.")
+            Text("Press \(settings.combo(for: .regionCapture).displayString) for Region Capture, \(settings.combo(for: .scrollCapture).displayString) for Scroll Capture, or \(settings.combo(for: .fullScreenCapture).displayString) for Full Screen.\nAll captures auto-save to ~/Pictures/SnapVault.")
                 .multilineTextAlignment(.center)
                 .foregroundStyle(.secondary)
             HStack(spacing: 10) {

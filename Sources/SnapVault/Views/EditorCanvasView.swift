@@ -20,6 +20,7 @@ final class EditorState: ObservableObject {
 struct EditorCanvasView: View {
     @ObservedObject var store: LibraryStore
     @ObservedObject var editorState: EditorState
+    @ObservedObject var settings: AppSettings
     let item: CaptureItem
 
     var body: some View {
@@ -87,7 +88,14 @@ struct EditorCanvasView: View {
                             store.copyToClipboard(item)
                         }
                         Button("Save As…") {
-                            store.exportPNG(item)
+                            store.exportImage(item, defaultFormat: settings.defaultExportFormat, quality: settings.exportQuality)
+                        }
+                        Menu("Export As") {
+                            ForEach(ExportFormat.allCases) { format in
+                                Button(format.rawValue) {
+                                    store.exportImage(item, defaultFormat: format, quality: settings.exportQuality)
+                                }
+                            }
                         }
                         Button("Reveal in Finder") {
                             store.revealInFinder(item)

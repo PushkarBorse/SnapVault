@@ -4,30 +4,73 @@ import Foundation
 /// Registers global keyboard shortcuts via Carbon RegisterEventHotKey
 /// (works in background without requiring Accessibility permissions).
 final class HotKeyManager {
-    enum Action: UInt32 {
+    enum Action: UInt32, CaseIterable, Identifiable {
         case regionCapture = 1
         case scrollCapture = 2
         case fullScreenCapture = 3
         case openLibrary = 4
+
+        var id: UInt32 { rawValue }
+
+        var title: String {
+            switch self {
+            case .regionCapture: return "Region Capture"
+            case .scrollCapture: return "Scroll Capture"
+            case .fullScreenCapture: return "Full Screen Capture"
+            case .openLibrary: return "Open Editor & Library"
+            }
+        }
     }
 
     private var eventHandler: EventHandlerRef?
     private var hotKeyRefs: [EventHotKeyRef] = []
+    private var currentBindings: [Action: HotKeyCombo] = [:]
+    private var isSuspended = false
     private let onAction: (Action) -> Void
 
-    init(onAction: @escaping (Action) -> Void) {
+    init(bindings: [Action: HotKeyCombo], onAction: @escaping (Action) -> Void) {
         self.onAction = onAction
         installHandler()
-        registerDefaults()
+        updateBindings(bindings)
     }
 
     deinit {
-        for ref in hotKeyRefs {
-            UnregisterEventHotKey(ref)
-        }
+        unregisterAll()
         if let handler = eventHandler {
             RemoveEventHandler(handler)
         }
+    }
+
+    func updateBindings(_ bindings: [Action: HotKeyCombo]) {
+        currentBindings = bindings
+        guard !isSuspended else { return }
+        reregisterAll()
+    }
+
+    func setSuspended(_ suspended: Bool) {
+        guard isSuspended != suspended else { return }
+        isSuspended = suspended
+        if suspended {
+            unregisterAll()
+        } else {
+            reregisterAll()
+        }
+    }
+
+    private func reregisterAll() {
+        unregisterAll()
+        for action in Action.allCases {
+            if let combo = currentBindings[action] {
+                register(keyCode: combo.keyCode, modifiers: combo.modifiers, action: action)
+            }
+        }
+    }
+
+    private func unregisterAll() {
+        for ref in hotKeyRefs {
+            UnregisterEventHotKey(ref)
+        }
+        hotKeyRefs.removeAll()
     }
 
     private func installHandler() {
@@ -63,18 +106,6 @@ final class HotKeyManager {
             selfPtr,
             &eventHandler
         )
-    }
-
-    private func registerDefaults() {
-        let ctrlShift = UInt32(controlKey | shiftKey)
-        // Control + Shift + S -> Region Capture
-        register(keyCode: UInt32(kVK_ANSI_S), modifiers: ctrlShift, action: .regionCapture)
-        // Control + Shift + 4 -> Scroll Capture
-        register(keyCode: UInt32(kVK_ANSI_4), modifiers: ctrlShift, action: .scrollCapture)
-        // Control + Shift + 2 -> Full Screen Capture
-        register(keyCode: UInt32(kVK_ANSI_2), modifiers: ctrlShift, action: .fullScreenCapture)
-        // Control + Shift + L -> Open Editor & Library
-        register(keyCode: UInt32(kVK_ANSI_L), modifiers: ctrlShift, action: .openLibrary)
     }
 
     private func register(keyCode: UInt32, modifiers: UInt32, action: Action) {

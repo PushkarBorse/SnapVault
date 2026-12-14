@@ -17,14 +17,23 @@ enum SnapVaultMain {
 final class AppDelegate: NSObject, NSApplicationDelegate {
     let store = LibraryStore()
     let editorState = EditorState()
+    let settings = AppSettings()
+    let shortcutRecorder = ShortcutRecorderState()
     private var statusItem: NSStatusItem?
     private var editorWindow: NSWindow?
+    private var settingsWindow: NSWindow?
     private var hotKeyManager: HotKeyManager?
     private let regionSelector = RegionSelector()
     private let scrollService = ScrollCaptureService()
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         NSApp.setActivationPolicy(.regular)
+        settings.onHotKeysChanged = { [weak self] in
+            guard let self else { return }
+            self.hotKeyManager?.updateBindings(self.settings.hotKeys)
+            self.setupMainMenu()
+            self.rebuildStatusMenu()
+        }
         setupMainMenu()
         setupStatusItem()
         setupHotKeys()
@@ -49,6 +58,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         menu.addItem(.separator())
         menu.addItem(makeMenuItem(title: "Open Editor & Library", key: "", action: #selector(openEditorMenuAction)))
         menu.addItem(makeMenuItem(title: "Open Captures Folder", key: "", action: #selector(openFolderMenuAction)))
+        menu.addItem(makeMenuItem(title: "Settings…", key: "", action: #selector(openSettingsMenuAction)))
         return menu
     }
 
@@ -59,6 +69,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         let appMenuItem = NSMenuItem()
         let appMenu = NSMenu()
         appMenu.addItem(withTitle: "About SnapVault", action: #selector(NSApplication.orderFrontStandardAboutPanel(_:)), keyEquivalent: "")
+        appMenu.addItem(.separator())
+        let settingsItem = NSMenuItem(title: "Settings…", action: #selector(openSettingsMenuAction), keyEquivalent: ",")
+        settingsItem.target = self
+        appMenu.addItem(settingsItem)
         appMenu.addItem(.separator())
         appMenu.addItem(withTitle: "Hide SnapVault", action: #selector(NSApplication.hide(_:)), keyEquivalent: "h")
         let hideOthers = appMenu.addItem(withTitle: "Hide Others", action: #selector(NSApplication.hideOtherApplications(_:)), keyEquivalent: "h")
@@ -72,9 +86,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         // File menu
         let fileMenuItem = NSMenuItem()
         let fileMenu = NSMenu(title: "File")
-        fileMenu.addItem(makeMenuItem(title: "Region Capture", key: "s", action: #selector(triggerRegionCapture)))
-        fileMenu.addItem(makeMenuItem(title: "Scroll Capture", key: "4", action: #selector(triggerScrollCapture)))
-        fileMenu.addItem(makeMenuItem(title: "Full Screen Capture", key: "2", action: #selector(triggerFullScreenCapture)))
+        fileMenu.addItem(makeActionMenuItem(title: "Region Capture", actionKind: .regionCapture, selector: #selector(triggerRegionCapture)))
+        fileMenu.addItem(makeActionMenuItem(title: "Scroll Capture", actionKind: .scrollCapture, selector: #selector(triggerScrollCapture)))
+        fileMenu.addItem(makeActionMenuItem(title: "Full Screen Capture", actionKind: .fullScreenCapture, selector: #selector(triggerFullScreenCapture)))
         fileMenu.addItem(.separator())
         fileMenu.addItem(withTitle: "Close Window", action: #selector(NSWindow.performClose(_:)), keyEquivalent: "w")
         fileMenuItem.submenu = fileMenu
@@ -100,7 +114,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         windowMenu.addItem(withTitle: "Minimize", action: #selector(NSWindow.performMiniaturize(_:)), keyEquivalent: "m")
         windowMenu.addItem(withTitle: "Zoom", action: #selector(NSWindow.performZoom(_:)), keyEquivalent: "")
         windowMenu.addItem(.separator())
-        windowMenu.addItem(makeMenuItem(title: "Open Editor & Library", key: "l", action: #selector(openEditorMenuAction)))
+        windowMenu.addItem(makeActionMenuItem(title: "Open Editor & Library", actionKind: .openLibrary, selector: #selector(openEditorMenuAction)))
         windowMenuItem.submenu = windowMenu
         mainMenu.addItem(windowMenuItem)
 
@@ -114,20 +128,36 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             button.image = NSImage(systemSymbolName: "camera.viewfinder", accessibilityDescription: "SnapVault")
             button.toolTip = "SnapVault — Fast Screenshot & Annotation"
         }
+        statusItem = item
+        rebuildStatusMenu()
+    }
 
+    private func rebuildStatusMenu() {
+        guard let item = statusItem else { return }
         let menu = NSMenu()
-        menu.addItem(makeMenuItem(title: "Region Capture", key: "s", action: #selector(triggerRegionCapture)))
-        menu.addItem(makeMenuItem(title: "Scroll Capture", key: "4", action: #selector(triggerScrollCapture)))
-        menu.addItem(makeMenuItem(title: "Full Screen Capture", key: "2", action: #selector(triggerFullScreenCapture)))
+        menu.addItem(makeActionMenuItem(title: "Region Capture", actionKind: .regionCapture, selector: #selector(triggerRegionCapture)))
+        menu.addItem(makeActionMenuItem(title: "Scroll Capture", actionKind: .scrollCapture, selector: #selector(triggerScrollCapture)))
+        menu.addItem(makeActionMenuItem(title: "Full Screen Capture", actionKind: .fullScreenCapture, selector: #selector(triggerFullScreenCapture)))
         menu.addItem(.separator())
-        menu.addItem(makeMenuItem(title: "Open Editor & Library", key: "l", action: #selector(openEditorMenuAction)))
+        menu.addItem(makeActionMenuItem(title: "Open Editor & Library", actionKind: .openLibrary, selector: #selector(openEditorMenuAction)))
         menu.addItem(makeMenuItem(title: "Open Captures Folder", key: "", action: #selector(openFolderMenuAction)))
+        let settingsMenuItem = NSMenuItem(title: "Settings…", action: #selector(openSettingsMenuAction), keyEquivalent: ",")
+        settingsMenuItem.target = self
+        menu.addItem(settingsMenuItem)
         menu.addItem(.separator())
         let quitItem = NSMenuItem(title: "Quit SnapVault", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
         menu.addItem(quitItem)
-
         item.menu = menu
-        statusItem = item
+    }
+
+    private func makeActionMenuItem(title: String, actionKind: HotKeyManager.Action, selector: Selector) -> NSMenuItem {
+        let combo = settings.combo(for: actionKind)
+        let item = NSMenuItem(title: title, action: selector, keyEquivalent: combo.menuKeyEquivalent)
+        if !combo.menuKeyEquivalent.isEmpty {
+            item.keyEquivalentModifierMask = combo.cocoaModifiers
+        }
+        item.target = self
+        return item
     }
 
     private func makeMenuItem(title: String, key: String, action: Selector) -> NSMenuItem {
@@ -140,7 +170,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     private func setupHotKeys() {
-        hotKeyManager = HotKeyManager { [weak self] action in
+        hotKeyManager = HotKeyManager(bindings: settings.hotKeys) { [weak self] action in
             Task { @MainActor in
                 switch action {
                 case .regionCapture:
@@ -161,15 +191,41 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     @objc private func triggerFullScreenCapture() { startFullScreenCapture() }
     @objc private func openEditorMenuAction() { showEditorWindow() }
     @objc private func openFolderMenuAction() { store.openLibraryFolder() }
+    @objc private func openSettingsMenuAction() { showSettingsWindow() }
+
+    func showSettingsWindow() {
+        if settingsWindow == nil {
+            shortcutRecorder.configure { [weak self] isRecording in
+                self?.hotKeyManager?.setSuspended(isRecording)
+            }
+            let view = SettingsView(settings: settings, recorder: shortcutRecorder)
+            let window = NSWindow(
+                contentRect: NSRect(x: 0, y: 0, width: 480, height: 420),
+                styleMask: [.titled, .closable],
+                backing: .buffered,
+                defer: false
+            )
+            window.title = "SnapVault Settings"
+            window.center()
+            window.isReleasedWhenClosed = false
+            window.contentView = NSHostingView(rootView: view)
+            settingsWindow = window
+        }
+
+        settingsWindow?.makeKeyAndOrderFront(nil)
+        NSApp.activate(ignoringOtherApps: true)
+    }
 
     func showEditorWindow() {
         if editorWindow == nil {
             let rootView = MainWindowView(
                 store: store,
                 editorState: editorState,
+                settings: settings,
                 onRegionCapture: { [weak self] in self?.startRegionCapture() },
                 onScrollCapture: { [weak self] in self?.startScrollCapture() },
-                onFullScreenCapture: { [weak self] in self?.startFullScreenCapture() }
+                onFullScreenCapture: { [weak self] in self?.startFullScreenCapture() },
+                onOpenSettings: { [weak self] in self?.showSettingsWindow() }
             )
             let window = NSWindow(
                 contentRect: NSRect(x: 0, y: 0, width: 1100, height: 740),
@@ -193,6 +249,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         NSApp.activate(ignoringOtherApps: true)
     }
 
+    private func handleNewCapture(image: CGImage, mode: CaptureMode) {
+        let item = store.addCapture(image: image, mode: mode)
+        if settings.autoCopyOnCapture {
+            store.copyToClipboard(item, toastMessage: "Captured, saved & copied to clipboard")
+        }
+        showEditorWindow()
+    }
+
     private func startRegionCapture() {
         Task { @MainActor in
             let wasVisible = editorWindow?.isVisible ?? false
@@ -207,8 +271,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             try? await Task.sleep(nanoseconds: 120_000_000)
             do {
                 let image = try await ScreenCaptureService.captureRegion(appKitRect: selection.appKitRect, on: selection.screen)
-                store.addCapture(image: image, mode: .region)
-                showEditorWindow()
+                handleNewCapture(image: image, mode: .region)
             } catch {
                 showEditorWindow()
                 store.showToast(error.localizedDescription)
@@ -234,8 +297,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                     appKitRect: selection.appKitRect,
                     on: selection.screen
                 )
-                store.addCapture(image: stitched, mode: .scroll)
-                showEditorWindow()
+                handleNewCapture(image: stitched, mode: .scroll)
             } catch {
                 showEditorWindow()
                 store.showToast(error.localizedDescription)
@@ -249,8 +311,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             try? await Task.sleep(nanoseconds: 150_000_000)
             do {
                 let image = try await ScreenCaptureService.captureFullScreen()
-                store.addCapture(image: image, mode: .fullScreen)
-                showEditorWindow()
+                handleNewCapture(image: image, mode: .fullScreen)
             } catch {
                 showEditorWindow()
                 store.showToast(error.localizedDescription)

@@ -1,5 +1,6 @@
 import AppKit
 import Foundation
+import SwiftUI
 import UniformTypeIdentifiers
 
 @MainActor
@@ -190,7 +191,7 @@ final class LibraryStore: ObservableObject {
         showToast("Crop reset")
     }
 
-    func copyToClipboard(_ item: CaptureItem) {
+    func copyToClipboard(_ item: CaptureItem, toastMessage: String = "Copied image to clipboard") {
         guard let base = baseImage(for: item) else { return }
         let rendered = item.hasEdits ? ImageRenderer.render(baseImage: base, item: item) : base
         guard let png = ImageRenderer.pngData(from: rendered) else { return }
@@ -203,26 +204,47 @@ final class LibraryStore: ObservableObject {
             pbItem.setData(tiff, forType: .tiff)
         }
         pb.writeObjects([pbItem])
-        showToast("Copied image to clipboard")
+        showToast(toastMessage)
     }
 
-    func exportPNG(_ item: CaptureItem) {
+    func exportImage(_ item: CaptureItem, defaultFormat: ExportFormat = .png, quality: Double = 0.9) {
         guard let base = baseImage(for: item) else { return }
         let rendered = item.hasEdits ? ImageRenderer.render(baseImage: base, item: item) : base
-        guard let png = ImageRenderer.pngData(from: rendered) else { return }
 
         let panel = NSSavePanel()
-        panel.allowedContentTypes = [.png]
-        panel.nameFieldStringValue = "\(item.title).png"
         panel.canCreateDirectories = true
+        panel.allowedContentTypes = [defaultFormat.contentType]
+        panel.nameFieldStringValue = "\(item.title).\(defaultFormat.fileExtension)"
+
+        let optionsState = ExportPanelState(format: defaultFormat, quality: quality) { newFormat in
+            panel.allowedContentTypes = [newFormat.contentType]
+            let currentName = panel.nameFieldStringValue
+            let baseName = (currentName as NSString).deletingPathExtension
+            let stem = baseName.isEmpty ? item.title : baseName
+            panel.nameFieldStringValue = "\(stem).\(newFormat.fileExtension)"
+        }
+
+        let accessory = NSHostingView(rootView: ExportPanelAccessoryView(state: optionsState))
+        accessory.frame = NSRect(x: 0, y: 0, width: 340, height: 64)
+        panel.accessoryView = accessory
+
         if panel.runModal() == .OK, let dest = panel.url {
+            let chosenFormat = optionsState.format
+            guard let data = ImageRenderer.encode(rendered, as: chosenFormat, quality: optionsState.quality) else {
+                showToast("Failed to encode \(chosenFormat.rawValue)")
+                return
+            }
             do {
-                try png.write(to: dest, options: .atomic)
+                try data.write(to: dest, options: .atomic)
                 showToast("Exported \(dest.lastPathComponent)")
             } catch {
                 showToast("Export failed: \(error.localizedDescription)")
             }
         }
+    }
+
+    func exportPNG(_ item: CaptureItem) {
+        exportImage(item, defaultFormat: .png, quality: 0.9)
     }
 
     func revealInFinder(_ item: CaptureItem) {
@@ -281,5 +303,53 @@ final class LibraryStore: ObservableObject {
         } else {
             try? FileManager.default.removeItem(at: editedURL)
         }
+    }
+}
+
+@MainActor
+private final class ExportPanelState: ObservableObject {
+    @Published var format: ExportFormat {
+        didSet { onFormatChanged(format) }
+    }
+    @Published var quality: Double
+    private let onFormatChanged: (ExportFormat) -> Void
+
+    init(format: ExportFormat, quality: Double, onFormatChanged: @escaping (ExportFormat) -> Void) {
+        self.format = format
+        self.quality = quality
+        self.onFormatChanged = onFormatChanged
+    }
+}
+
+private struct ExportPanelAccessoryView: View {
+    @ObservedObject var state: ExportPanelState
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            HStack(spacing: 10) {
+                Text("Format:")
+                    .frame(width: 56, alignment: .trailing)
+                Picker("", selection: $state.format) {
+                    ForEach(ExportFormat.allCases) { fmt in
+                        Text(fmt.rawValue).tag(fmt)
+                    }
+                }
+                .labelsHidden()
+                .pickerStyle(.segmented)
+            }
+
+            if state.format.supportsQuality {
+                HStack(spacing: 10) {
+                    Text("Quality:")
+                        .frame(width: 56, alignment: .trailing)
+                    Slider(value: $state.quality, in: 0.3...1.0, step: 0.05)
+                    Text("\(Int(round(state.quality * 100)))%")
+                        .monospacedDigit()
+                        .frame(width: 38, alignment: .trailing)
+                }
+            }
+        }
+        .padding(.horizontal, 14)
+        .padding(.vertical, 8)
     }
 }

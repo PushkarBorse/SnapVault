@@ -1,6 +1,8 @@
 import AppKit
 import CoreGraphics
 import CoreImage
+import ImageIO
+import UniformTypeIdentifiers
 
 enum ImageRenderer {
     private static let ciContext = CIContext(options: [.useSoftwareRenderer: false])
@@ -65,6 +67,76 @@ enum ImageRenderer {
     static func pngData(from cgImage: CGImage) -> Data? {
         let rep = NSBitmapImageRep(cgImage: cgImage)
         return rep.representation(using: .png, properties: [:])
+    }
+
+    static func encode(_ cgImage: CGImage, as format: ExportFormat, quality: Double = 0.9) -> Data? {
+        switch format {
+        case .png:
+            return pngData(from: cgImage)
+        case .jpeg:
+            let opaque = flattenOntoWhite(cgImage) ?? cgImage
+            return encodeWithImageIO(opaque, type: .jpeg, quality: quality)
+        case .webp:
+            return encodeWithImageIO(cgImage, type: .webP, quality: quality)
+        case .pdf:
+            return pdfData(from: cgImage)
+        }
+    }
+
+    private static func encodeWithImageIO(_ cgImage: CGImage, type: UTType, quality: Double) -> Data? {
+        let data = NSMutableData()
+        guard let dest = CGImageDestinationCreateWithData(data, type.identifier as CFString, 1, nil) else {
+            return nil
+        }
+        let clamped = min(1.0, max(0.1, quality))
+        let options: [CFString: Any] = [
+            kCGImageDestinationLossyCompressionQuality: clamped
+        ]
+        CGImageDestinationAddImage(dest, cgImage, options as CFDictionary)
+        guard CGImageDestinationFinalize(dest) else { return nil }
+        return data as Data
+    }
+
+    private static func flattenOntoWhite(_ cgImage: CGImage) -> CGImage? {
+        let width = cgImage.width
+        let height = cgImage.height
+        let colorSpace = CGColorSpace(name: CGColorSpace.sRGB) ?? CGColorSpaceCreateDeviceRGB()
+        guard let ctx = CGContext(
+            data: nil,
+            width: width,
+            height: height,
+            bitsPerComponent: 8,
+            bytesPerRow: 0,
+            space: colorSpace,
+            bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue
+        ) else {
+            return nil
+        }
+        let rect = CGRect(x: 0, y: 0, width: width, height: height)
+        ctx.setFillColor(CGColor(srgbRed: 1, green: 1, blue: 1, alpha: 1))
+        ctx.fill(rect)
+        ctx.draw(cgImage, in: rect)
+        return ctx.makeImage()
+    }
+
+    private static func pdfData(from cgImage: CGImage) -> Data? {
+        let data = NSMutableData()
+        guard let consumer = CGDataConsumer(data: data) else { return nil }
+        // Use 0.5x point scale so Retina 2x captures display at natural 1:1 size with full resolution.
+        var mediaBox = CGRect(
+            x: 0,
+            y: 0,
+            width: max(1, CGFloat(cgImage.width) / 2.0),
+            height: max(1, CGFloat(cgImage.height) / 2.0)
+        )
+        guard let pdfCtx = CGContext(consumer: consumer, mediaBox: &mediaBox, nil) else {
+            return nil
+        }
+        pdfCtx.beginPDFPage(nil)
+        pdfCtx.draw(cgImage, in: mediaBox)
+        pdfCtx.endPDFPage()
+        pdfCtx.closePDF()
+        return data as Data
     }
 
     private static func draw(
