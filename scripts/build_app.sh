@@ -194,8 +194,16 @@ cat > "$APP_BUNDLE/Contents/Info.plist" <<'PLIST'
 </plist>
 PLIST
 
-echo "==> Ad-hoc code signing..."
-codesign --force --deep --sign - "$APP_BUNDLE"
+SIGN_IDENTITY="${CODESIGN_IDENTITY:-SnapVault Local Signing}"
+if security find-identity -v -p codesigning 2>/dev/null | grep -Fq "\"$SIGN_IDENTITY\""; then
+  echo "==> Code signing with persistent identity: $SIGN_IDENTITY..."
+  codesign --force --deep --sign "$SIGN_IDENTITY" \
+    --requirements "=designated => identifier \"com.pushkar.snapvault\" and certificate leaf[subject.CN] = \"$SIGN_IDENTITY\"" \
+    "$APP_BUNDLE"
+else
+  echo "==> Ad-hoc code signing (create a '$SIGN_IDENTITY' Code Signing cert in Keychain Access to preserve macOS privacy permissions across updates)..."
+  codesign --force --deep --sign - "$APP_BUNDLE"
+fi
 
 echo "==> Built: $APP_BUNDLE"
 if [[ "$INSTALL_TO_APPS" == "true" ]]; then
