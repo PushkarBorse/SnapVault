@@ -195,7 +195,7 @@ cat > "$APP_BUNDLE/Contents/Info.plist" <<'PLIST'
 PLIST
 
 SIGN_IDENTITY="${CODESIGN_IDENTITY:-SnapVault Local Signing}"
-if security find-identity -v -p codesigning 2>/dev/null | grep -Fq "\"$SIGN_IDENTITY\""; then
+if security find-identity -p codesigning 2>/dev/null | grep -Fq "\"$SIGN_IDENTITY\""; then
   echo "==> Code signing with persistent identity: $SIGN_IDENTITY..."
   codesign --force --deep --sign "$SIGN_IDENTITY" \
     --requirements "=designated => identifier \"com.pushkar.snapvault\" and certificate leaf[subject.CN] = \"$SIGN_IDENTITY\"" \
