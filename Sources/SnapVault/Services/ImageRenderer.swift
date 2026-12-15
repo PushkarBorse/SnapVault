@@ -174,7 +174,15 @@ enum ImageRenderer {
 
         case .blur:
             let rect = annotation.boundingRect.toPixelRect(imageSize: imageSize)
-            drawPixelatedRegion(in: ctx, baseImage: baseImage, topLeftRect: rect, imageSize: imageSize, scaleBase: scaleBase)
+            drawRedactedRegion(
+                in: ctx,
+                baseImage: baseImage,
+                topLeftRect: rect,
+                imageSize: imageSize,
+                style: annotation.effectiveBlurStyle,
+                intensity: annotation.effectiveBlurIntensity,
+                scaleBase: scaleBase
+            )
 
         case .text:
             drawTextCallout(in: ctx, at: startPt, text: annotation.text, color: annotation.color, scaleBase: scaleBase)
@@ -227,32 +235,79 @@ enum ImageRenderer {
         ctx.fillPath()
     }
 
-    private static func drawPixelatedRegion(
+    /// Generates a blurred or pixelated CGImage for a cropped region (in top-left pixel coordinates).
+    static func redactedRegionImage(
+        from baseImage: CGImage,
+        topLeftRect: CGRect,
+        style: BlurStyle,
+        intensity: Double,
+        scaleBase: CGFloat
+    ) -> CGImage? {
+        let imageSize = CGSize(width: baseImage.width, height: baseImage.height)
+        let clamped = topLeftRect.intersection(CGRect(origin: .zero, size: imageSize)).integral
+        guard clamped.width >= 2, clamped.height >= 2 else { return nil }
+        guard let cropped = baseImage.cropping(to: clamped) else { return nil }
+
+        let ciImage = CIImage(cgImage: cropped)
+        let output: CIImage?
+
+        switch style {
+        case .gaussian:
+            // Clamp edges before Gaussian blur so the border doesn't fade to transparent.
+            let radius = max(4.0, CGFloat(intensity) * scaleBase * 0.85)
+            let clampedCI = ciImage.clampedToExtent()
+            if let filter = CIFilter(name: "CIGaussianBlur") {
+                filter.setValue(clampedCI, forKey: kCIInputImageKey)
+                filter.setValue(radius, forKey: kCIInputRadiusKey)
+                output = filter.outputImage?.cropped(to: ciImage.extent)
+            } else {
+                output = nil
+            }
+
+        case .pixelate:
+            let blockSize = max(6.0, CGFloat(intensity) * scaleBase * 0.75)
+            if let filter = CIFilter(name: "CIPixellate") {
+                filter.setValue(ciImage, forKey: kCIInputImageKey)
+                filter.setValue(blockSize, forKey: kCIInputScaleKey)
+                output = filter.outputImage?.cropped(to: ciImage.extent)
+            } else {
+                output = nil
+            }
+        }
+
+        guard let finalCI = output else { return nil }
+        return ciContext.createCGImage(finalCI, from: ciImage.extent)
+    }
+
+    private static func drawRedactedRegion(
         in ctx: CGContext,
         baseImage: CGImage,
         topLeftRect: CGRect,
         imageSize: CGSize,
+        style: BlurStyle,
+        intensity: Double,
         scaleBase: CGFloat
     ) {
-        let clamped = topLeftRect.intersection(CGRect(origin: .zero, size: imageSize))
-        guard clamped.width >= 2, clamped.height >= 2 else { return }
-        guard let cropped = baseImage.cropping(to: clamped) else { return }
-
-        let ciImage = CIImage(cgImage: cropped)
-        guard let filter = CIFilter(name: "CIPixellate") else { return }
-        filter.setValue(ciImage, forKey: kCIInputImageKey)
-        filter.setValue(max(12.0, 18.0 * scaleBase), forKey: kCIInputScaleKey)
-
-        guard let output = filter.outputImage?.cropped(to: ciImage.extent),
-              let pixelatedCG = ciContext.createCGImage(output, from: ciImage.extent) else {
+        let clamped = topLeftRect.intersection(CGRect(origin: .zero, size: imageSize)).integral
+        guard let redactedCG = redactedRegionImage(
+            from: baseImage,
+            topLeftRect: clamped,
+            style: style,
+            intensity: intensity,
+            scaleBase: scaleBase
+        ) else {
             return
         }
 
         // ctx is currently flipped (top-left origin), so flip locally when drawing CGImage.
         ctx.saveGState()
+        let cornerRadius = min(6.0 * scaleBase, min(clamped.width, clamped.height) * 0.15)
+        let clipPath = CGPath(roundedRect: clamped, cornerWidth: cornerRadius, cornerHeight: cornerRadius, transform: nil)
+        ctx.addPath(clipPath)
+        ctx.clip()
         ctx.translateBy(x: clamped.minX, y: clamped.maxY)
         ctx.scaleBy(x: 1.0, y: -1.0)
-        ctx.draw(pixelatedCG, in: CGRect(origin: .zero, size: clamped.size))
+        ctx.draw(redactedCG, in: CGRect(origin: .zero, size: clamped.size))
         ctx.restoreGState()
     }
 

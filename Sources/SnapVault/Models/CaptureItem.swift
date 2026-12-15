@@ -123,6 +123,13 @@ struct NormalizedRect: Codable, Equatable, Hashable {
     }
 }
 
+enum BlurStyle: String, Codable, CaseIterable, Identifiable {
+    case gaussian = "Blur"
+    case pixelate = "Pixelate"
+
+    var id: String { rawValue }
+}
+
 enum AnnotationKind: String, Codable {
     case rectangle
     case arrow
@@ -140,6 +147,16 @@ struct Annotation: Identifiable, Codable, Equatable {
     /// Line width as a fraction of the image's shorter side (default ~0.006), or direct pixel baseline scaled on render.
     var lineWidth: Double
     var text: String = ""
+    var blurStyle: BlurStyle? = nil
+    var blurIntensity: Double? = nil
+
+    var effectiveBlurStyle: BlurStyle {
+        blurStyle ?? .gaussian
+    }
+
+    var effectiveBlurIntensity: Double {
+        blurIntensity ?? 24.0
+    }
 
     var boundingRect: NormalizedRect {
         NormalizedRect.from(start: start, end: end)

@@ -6,6 +6,8 @@ final class EditorState: ObservableObject {
     @Published var selectedTool: AnnotationTool = .rectangle
     @Published var selectedColor: CodableColor = .red
     @Published var lineWidth: Double = 4.0
+    @Published var blurStyle: BlurStyle = .gaussian
+    @Published var blurIntensity: Double = 24.0
     @Published var selectedAnnotationID: UUID?
     @Published var showTray: Bool = true
 
@@ -30,12 +32,13 @@ struct EditorCanvasView: View {
 
                 if let baseCG = store.baseImage(for: item) {
                     let imgSize = CGSize(width: baseCG.width, height: baseCG.height)
+                    let baseNSImage = NSImage(cgImage: baseCG, size: NSSize(width: baseCG.width, height: baseCG.height))
                     let displaySize = fitSize(imageSize: imgSize, in: CGSize(width: max(100, geo.size.width - 40), height: max(100, geo.size.height - 40)))
                     let scaleBase = max(1.0, min(displaySize.width, displaySize.height) / 800.0)
 
                     ZStack(alignment: .topLeading) {
                         // Base image
-                        Image(nsImage: NSImage(cgImage: baseCG, size: NSSize(width: baseCG.width, height: baseCG.height)))
+                        Image(nsImage: baseNSImage)
                             .resizable()
                             .frame(width: displaySize.width, height: displaySize.height)
 
@@ -43,9 +46,12 @@ struct EditorCanvasView: View {
                         ForEach(item.annotations) { annotation in
                             AnnotationOverlayShape(
                                 annotation: annotation,
+                                baseCG: baseCG,
+                                baseNSImage: baseNSImage,
                                 canvasSize: displaySize,
                                 scaleBase: scaleBase,
-                                isSelected: editorState.selectedAnnotationID == annotation.id
+                                isSelected: editorState.selectedAnnotationID == annotation.id,
+                                isDraft: false
                             )
                             .onTapGesture {
                                 if editorState.selectedTool == .select {
@@ -65,13 +71,18 @@ struct EditorCanvasView: View {
                                     start: start,
                                     end: current,
                                     color: editorState.selectedColor,
-                                    lineWidth: editorState.lineWidth
+                                    lineWidth: editorState.lineWidth,
+                                    blurStyle: kind == .blur ? editorState.blurStyle : nil,
+                                    blurIntensity: kind == .blur ? editorState.blurIntensity : nil
                                 )
                                 AnnotationOverlayShape(
                                     annotation: draft,
+                                    baseCG: baseCG,
+                                    baseNSImage: baseNSImage,
                                     canvasSize: displaySize,
                                     scaleBase: scaleBase,
-                                    isSelected: false
+                                    isSelected: false,
+                                    isDraft: true
                                 )
                             }
                         } else if let crop = item.cropRect, crop.isValid {
@@ -195,7 +206,9 @@ struct EditorCanvasView: View {
                         start: start,
                         end: end,
                         color: editorState.selectedColor,
-                        lineWidth: editorState.lineWidth
+                        lineWidth: editorState.lineWidth,
+                        blurStyle: kind == .blur ? editorState.blurStyle : nil,
+                        blurIntensity: kind == .blur ? editorState.blurIntensity : nil
                     )
                     store.updateItem(item.id) { $0.annotations.append(newAnnotation) }
                     editorState.selectedAnnotationID = newAnnotation.id
@@ -256,9 +269,12 @@ struct EditorCanvasView: View {
 
 private struct AnnotationOverlayShape: View {
     let annotation: Annotation
+    let baseCG: CGImage
+    let baseNSImage: NSImage
     let canvasSize: CGSize
     let scaleBase: CGFloat
     let isSelected: Bool
+    let isDraft: Bool
 
     var body: some View {
         let start = annotation.start.toPixelPoint(imageSize: canvasSize)
@@ -286,15 +302,48 @@ private struct AnnotationOverlayShape: View {
                     .position(x: rect.midX, y: rect.midY)
 
             case .blur:
-                RoundedRectangle(cornerRadius: 4)
-                    .fill(.ultraThinMaterial)
-                    .overlay(
-                        RoundedRectangle(cornerRadius: 4)
-                            .strokeBorder(style: StrokeStyle(lineWidth: 1, dash: [4, 3]))
-                            .foregroundStyle(.secondary)
-                    )
-                    .frame(width: max(1, rect.width), height: max(1, rect.height))
-                    .position(x: rect.midX, y: rect.midY)
+                let cornerRadius = min(6.0, min(rect.width, rect.height) * 0.15)
+                ZStack {
+                    if annotation.effectiveBlurStyle == .gaussian {
+                        let previewRadius = max(3.0, CGFloat(annotation.effectiveBlurIntensity) * scaleBase * 0.55)
+                        Image(nsImage: baseNSImage)
+                            .resizable()
+                            .frame(width: canvasSize.width, height: canvasSize.height)
+                            .blur(radius: previewRadius, opaque: true)
+                            .mask(
+                                RoundedRectangle(cornerRadius: cornerRadius)
+                                    .frame(width: max(1, rect.width), height: max(1, rect.height))
+                                    .position(x: rect.midX, y: rect.midY)
+                            )
+                    } else {
+                        let fullImgSize = CGSize(width: baseCG.width, height: baseCG.height)
+                        let fullRect = annotation.boundingRect.toPixelRect(imageSize: fullImgSize)
+                        let fullScale = max(1.0, min(fullImgSize.width, fullImgSize.height) / 800.0)
+                        if let pixCG = ImageRenderer.redactedRegionImage(
+                            from: baseCG,
+                            topLeftRect: fullRect,
+                            style: .pixelate,
+                            intensity: annotation.effectiveBlurIntensity,
+                            scaleBase: fullScale
+                        ) {
+                            Image(nsImage: NSImage(cgImage: pixCG, size: NSSize(width: pixCG.width, height: pixCG.height)))
+                                .resizable()
+                                .interpolation(.none)
+                                .clipShape(RoundedRectangle(cornerRadius: cornerRadius))
+                                .frame(width: max(1, rect.width), height: max(1, rect.height))
+                                .position(x: rect.midX, y: rect.midY)
+                        }
+                    }
+
+                    if isDraft {
+                        RoundedRectangle(cornerRadius: cornerRadius)
+                            .strokeBorder(style: StrokeStyle(lineWidth: 1.5, dash: [5, 3]))
+                            .foregroundStyle(.white.opacity(0.9))
+                            .frame(width: max(1, rect.width), height: max(1, rect.height))
+                            .position(x: rect.midX, y: rect.midY)
+                    }
+                }
+                .allowsHitTesting(false)
 
             case .text:
                 Text(annotation.text.isEmpty ? "Note" : annotation.text)

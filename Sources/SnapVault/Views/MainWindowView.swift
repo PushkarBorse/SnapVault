@@ -91,30 +91,53 @@ struct MainWindowView: View {
 
             Divider().frame(height: 22)
 
-            // Color swatches
-            HStack(spacing: 5) {
-                ForEach(CodableColor.presets, id: \.self) { color in
-                    Circle()
-                        .fill(color.swiftUIColor)
-                        .frame(width: 16, height: 16)
-                        .overlay(
-                            Circle()
-                                .stroke(editorState.selectedColor == color ? Color.accentColor : Color.gray.opacity(0.4), lineWidth: editorState.selectedColor == color ? 2.5 : 1)
-                        )
-                        .onTapGesture {
-                            editorState.selectedColor = color
-                        }
+            if editorState.selectedTool == .blur {
+                // Blur / Pixelate style & strength controls
+                Picker("", selection: $editorState.blurStyle) {
+                    ForEach(BlurStyle.allCases) { style in
+                        Text(style.rawValue).tag(style)
+                    }
                 }
-            }
+                .labelsHidden()
+                .pickerStyle(.segmented)
+                .frame(width: 130)
+                .help("Redaction style: Gaussian Blur or Pixelate")
 
-            // Stroke width
-            Picker("", selection: $editorState.lineWidth) {
-                Text("Thin").tag(2.5)
-                Text("Med").tag(4.0)
-                Text("Bold").tag(7.0)
+                Picker("", selection: $editorState.blurIntensity) {
+                    Text("Light").tag(12.0)
+                    Text("Med").tag(24.0)
+                    Text("Strong").tag(42.0)
+                }
+                .labelsHidden()
+                .pickerStyle(.segmented)
+                .frame(width: 146)
+                .help("Blur / pixelate strength")
+            } else {
+                // Color swatches
+                HStack(spacing: 5) {
+                    ForEach(CodableColor.presets, id: \.self) { color in
+                        Circle()
+                            .fill(color.swiftUIColor)
+                            .frame(width: 16, height: 16)
+                            .overlay(
+                                Circle()
+                                    .stroke(editorState.selectedColor == color ? Color.accentColor : Color.gray.opacity(0.4), lineWidth: editorState.selectedColor == color ? 2.5 : 1)
+                            )
+                            .onTapGesture {
+                                editorState.selectedColor = color
+                            }
+                    }
+                }
+
+                // Stroke width
+                Picker("", selection: $editorState.lineWidth) {
+                    Text("Thin").tag(2.5)
+                    Text("Med").tag(4.0)
+                    Text("Bold").tag(7.0)
+                }
+                .pickerStyle(.segmented)
+                .frame(width: 126)
             }
-            .pickerStyle(.segmented)
-            .frame(width: 126)
 
             Spacer()
 
