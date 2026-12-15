@@ -8,10 +8,18 @@ APP_BUILD="${APP_BUILD:-3}"
 BUILD_DIR="$ROOT_DIR/dist"
 APP_BUNDLE="$BUILD_DIR/$APP_NAME.app"
 INSTALL_TO_APPS=false
+BUILD_DMG=false
 
-if [[ "${1:-}" == "--install" ]]; then
-  INSTALL_TO_APPS=true
-fi
+for arg in "$@"; do
+  case "$arg" in
+    --install) INSTALL_TO_APPS=true ;;
+    --dmg) BUILD_DMG=true ;;
+    *)
+      echo "Unknown option: $arg (supported: --install, --dmg)" >&2
+      exit 1
+      ;;
+  esac
+done
 
 echo "==> Building $APP_NAME (release)..."
 cd "$ROOT_DIR"
@@ -197,7 +205,9 @@ cat > "$APP_BUNDLE/Contents/Info.plist" <<PLIST
 PLIST
 
 SIGN_IDENTITY="${CODESIGN_IDENTITY:-SnapVault Local Signing}"
+HAS_PERSISTENT_CERT=false
 if security find-identity -p codesigning 2>/dev/null | grep -Fq "\"$SIGN_IDENTITY\""; then
+  HAS_PERSISTENT_CERT=true
   echo "==> Code signing with persistent identity: $SIGN_IDENTITY..."
   codesign --force --deep --sign "$SIGN_IDENTITY" \
     --requirements "=designated => identifier \"com.pushkar.snapvault\" and certificate leaf[subject.CN] = \"$SIGN_IDENTITY\"" \
@@ -208,11 +218,32 @@ else
 fi
 
 echo "==> Built: $APP_BUNDLE"
+
+if [[ "$BUILD_DMG" == "true" ]]; then
+  DMG_PATH="$BUILD_DIR/${APP_NAME}-${APP_VERSION}-macOS.dmg"
+  DMG_STAGE="$(mktemp -d)"
+  echo "==> Creating installer DMG: $DMG_PATH..."
+  cp -R "$APP_BUNDLE" "$DMG_STAGE/"
+  ln -s /Applications "$DMG_STAGE/Applications"
+  rm -f "$DMG_PATH"
+  hdiutil create \
+    -volname "$APP_NAME $APP_VERSION" \
+    -srcfolder "$DMG_STAGE" \
+    -ov \
+    -format UDZO \
+    "$DMG_PATH" >/dev/null
+  rm -rf "$DMG_STAGE"
+  if [[ "$HAS_PERSISTENT_CERT" == "true" ]]; then
+    codesign --force --sign "$SIGN_IDENTITY" "$DMG_PATH"
+  fi
+  echo "==> Created DMG: $DMG_PATH"
+fi
+
 if [[ "$INSTALL_TO_APPS" == "true" ]]; then
   echo "==> Installing to /Applications/$APP_NAME.app..."
   rm -rf "/Applications/$APP_NAME.app"
   cp -R "$APP_BUNDLE" "/Applications/$APP_NAME.app"
   echo "==> Installed! Launch with: open \"/Applications/$APP_NAME.app\""
 else
-  echo "Run with: open \"$APP_BUNDLE\"  (or pass --install to copy to /Applications)"
+  echo "Run with: open \"$APP_BUNDLE\"  (or pass --install to copy to /Applications, --dmg to package a .dmg)"
 fi
