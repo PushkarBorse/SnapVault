@@ -2,7 +2,7 @@
 set -euo pipefail
 
 ROOT_DIR="$(cd "$(dirname "$0")/.." && pwd)"
-APP_NAME="SnapVault"
+APP_NAME="SnapperVault"
 APP_VERSION="${APP_VERSION:-0.4.1}"
 APP_BUILD="${APP_BUILD:-5}"
 BUILD_DIR="$ROOT_DIR/dist"
@@ -177,15 +177,15 @@ cat > "$APP_BUNDLE/Contents/Info.plist" <<PLIST
   <key>CFBundleDevelopmentRegion</key>
   <string>en</string>
   <key>CFBundleExecutable</key>
-  <string>SnapVault</string>
+  <string>SnapperVault</string>
   <key>CFBundleIconFile</key>
   <string>AppIcon</string>
   <key>CFBundleIdentifier</key>
-  <string>com.pushkar.snapvault</string>
+  <string>com.pushkar.snappervault</string>
   <key>CFBundleInfoDictionaryVersion</key>
   <string>6.0</string>
   <key>CFBundleName</key>
-  <string>SnapVault</string>
+  <string>SnapperVault</string>
   <key>CFBundlePackageType</key>
   <string>APPL</string>
   <key>CFBundleShortVersionString</key>
@@ -197,20 +197,30 @@ cat > "$APP_BUNDLE/Contents/Info.plist" <<PLIST
   <key>NSHighResolutionCapable</key>
   <true/>
   <key>NSScreenCaptureUsageDescription</key>
-  <string>SnapVault needs Screen Recording permission to capture regions, full screens, and scrolling pages.</string>
+  <string>SnapperVault needs Screen Recording permission to capture regions, full screens, and scrolling pages.</string>
   <key>NSAccessibilityUsageDescription</key>
-  <string>SnapVault uses Accessibility to auto-scroll windows during Scroll Capture.</string>
+  <string>SnapperVault uses Accessibility to auto-scroll windows during Scroll Capture.</string>
 </dict>
 </plist>
 PLIST
 
-SIGN_IDENTITY="${CODESIGN_IDENTITY:-SnapVault Local Signing}"
+SIGN_IDENTITY="${CODESIGN_IDENTITY:-}"
 HAS_PERSISTENT_CERT=false
+if [[ -z "$SIGN_IDENTITY" ]]; then
+  if security find-identity -p codesigning 2>/dev/null | grep -Fq "\"SnapperVault Local Signing\""; then
+    SIGN_IDENTITY="SnapperVault Local Signing"
+  elif security find-identity -p codesigning 2>/dev/null | grep -Fq "\"SnapVault Local Signing\""; then
+    SIGN_IDENTITY="SnapVault Local Signing"
+  else
+    SIGN_IDENTITY="SnapperVault Local Signing"
+  fi
+fi
+
 if security find-identity -p codesigning 2>/dev/null | grep -Fq "\"$SIGN_IDENTITY\""; then
   HAS_PERSISTENT_CERT=true
   echo "==> Code signing with persistent identity: $SIGN_IDENTITY..."
   codesign --force --deep --sign "$SIGN_IDENTITY" \
-    --requirements "=designated => identifier \"com.pushkar.snapvault\" and certificate leaf[subject.CN] = \"$SIGN_IDENTITY\"" \
+    --requirements "=designated => identifier \"com.pushkar.snappervault\" and certificate leaf[subject.CN] = \"$SIGN_IDENTITY\"" \
     "$APP_BUNDLE"
 else
   echo "==> Ad-hoc code signing (create a '$SIGN_IDENTITY' Code Signing cert in Keychain Access to preserve macOS privacy permissions across updates)..."

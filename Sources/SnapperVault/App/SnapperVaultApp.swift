@@ -2,7 +2,7 @@ import AppKit
 import SwiftUI
 
 @main
-enum SnapVaultMain {
+enum SnapperVaultMain {
     @MainActor
     static func main() {
         let app = NSApplication.shared
@@ -68,18 +68,18 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         // App menu
         let appMenuItem = NSMenuItem()
         let appMenu = NSMenu()
-        appMenu.addItem(withTitle: "About SnapVault", action: #selector(NSApplication.orderFrontStandardAboutPanel(_:)), keyEquivalent: "")
+        appMenu.addItem(withTitle: "About SnapperVault", action: #selector(NSApplication.orderFrontStandardAboutPanel(_:)), keyEquivalent: "")
         appMenu.addItem(.separator())
         let settingsItem = NSMenuItem(title: "Settings…", action: #selector(openSettingsMenuAction), keyEquivalent: ",")
         settingsItem.target = self
         appMenu.addItem(settingsItem)
         appMenu.addItem(.separator())
-        appMenu.addItem(withTitle: "Hide SnapVault", action: #selector(NSApplication.hide(_:)), keyEquivalent: "h")
+        appMenu.addItem(withTitle: "Hide SnapperVault", action: #selector(NSApplication.hide(_:)), keyEquivalent: "h")
         let hideOthers = appMenu.addItem(withTitle: "Hide Others", action: #selector(NSApplication.hideOtherApplications(_:)), keyEquivalent: "h")
         hideOthers.keyEquivalentModifierMask = [.command, .option]
         appMenu.addItem(withTitle: "Show All", action: #selector(NSApplication.unhideAllApplications(_:)), keyEquivalent: "")
         appMenu.addItem(.separator())
-        appMenu.addItem(withTitle: "Quit SnapVault", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
+        appMenu.addItem(withTitle: "Quit SnapperVault", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
         appMenuItem.submenu = appMenu
         mainMenu.addItem(appMenuItem)
 
@@ -125,8 +125,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private func setupStatusItem() {
         let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
         if let button = item.button {
-            button.image = NSImage(systemSymbolName: "camera.viewfinder", accessibilityDescription: "SnapVault")
-            button.toolTip = "SnapVault — Fast Screenshot & Annotation"
+            button.image = NSImage(systemSymbolName: "camera.viewfinder", accessibilityDescription: "SnapperVault")
+            button.toolTip = "SnapperVault — Fast Screenshot & Annotation"
         }
         statusItem = item
         rebuildStatusMenu()
@@ -145,7 +145,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         settingsMenuItem.target = self
         menu.addItem(settingsMenuItem)
         menu.addItem(.separator())
-        let quitItem = NSMenuItem(title: "Quit SnapVault", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
+        let quitItem = NSMenuItem(title: "Quit SnapperVault", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
         menu.addItem(quitItem)
         item.menu = menu
     }
@@ -205,7 +205,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 backing: .buffered,
                 defer: false
             )
-            window.title = "SnapVault Settings"
+            window.title = "SnapperVault Settings"
             window.center()
             window.isReleasedWhenClosed = false
             window.contentView = NSHostingView(rootView: view)
@@ -233,7 +233,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 backing: .buffered,
                 defer: false
             )
-            window.title = "SnapVault"
+            window.title = "SnapperVault"
             window.center()
             window.isReleasedWhenClosed = false
             window.contentView = NSHostingView(rootView: rootView)

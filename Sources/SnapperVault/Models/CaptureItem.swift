@@ -172,7 +172,7 @@ struct CaptureItem: Identifiable, Codable, Equatable {
     var pixelHeight: Int
     var annotations: [Annotation]
     var cropRect: NormalizedRect?
-    /// Clean human-readable filename stored directly in ~/Pictures/SnapVault/ (e.g. "Region 2026-12-17 23.06.37.png").
+    /// Clean human-readable filename stored directly in ~/Pictures/SnapperVault/ (e.g. "Region 2026-12-17 23.06.37.png").
     var displayFilename: String? = nil
 
     var visibleFilename: String { displayFilename ?? "\(id.uuidString).png" }

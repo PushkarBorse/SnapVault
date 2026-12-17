@@ -53,7 +53,7 @@ struct SettingsView: View {
         Form {
             Section("General") {
                 Toggle(
-                    "Launch SnapVault at login",
+                    "Launch SnapperVault at login",
                     isOn: Binding(
                         get: { settings.launchAtLogin },
                         set: { settings.setLaunchAtLogin($0) }

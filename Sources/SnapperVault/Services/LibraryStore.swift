@@ -22,7 +22,14 @@ final class LibraryStore: ObservableObject {
     init() {
         let pictures = FileManager.default.urls(for: .picturesDirectory, in: .userDomainMask).first
             ?? FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Pictures")
-        self.storageDirectory = pictures.appendingPathComponent("SnapVault", isDirectory: true)
+        let legacyDir = pictures.appendingPathComponent("SnapVault", isDirectory: true)
+        let newDir = pictures.appendingPathComponent("SnapperVault", isDirectory: true)
+        // Seamlessly migrate ~/Pictures/SnapVault -> ~/Pictures/SnapperVault on first launch after rename.
+        if FileManager.default.fileExists(atPath: legacyDir.path)
+            && !FileManager.default.fileExists(atPath: newDir.path) {
+            try? FileManager.default.moveItem(at: legacyDir, to: newDir)
+        }
+        self.storageDirectory = newDir
         self.metaDirectory = storageDirectory.appendingPathComponent(".meta", isDirectory: true)
         ensureStorageDirectory()
         loadAll()
@@ -91,7 +98,7 @@ final class LibraryStore: ObservableObject {
     }
 
     /// Migrates legacy v0.1–v0.4 flat UUID .json / .png / _edited.png files into
-    /// clean human-readable PNGs in ~/Pictures/SnapVault/ and hidden metadata in .meta/.
+    /// clean human-readable PNGs in ~/Pictures/SnapperVault/ and hidden metadata in .meta/.
     private func migrateLegacyFilesIfNeeded() {
         let fm = FileManager.default
         guard let topFiles = try? fm.contentsOfDirectory(
@@ -192,7 +199,7 @@ final class LibraryStore: ObservableObject {
         items.insert(item, at: 0)
         selectedID = id
         persistMetadataAndRendered(item)
-        showToast("Captured & saved to SnapVault")
+        showToast("Captured & saved to SnapperVault")
         return item
     }
 
@@ -227,7 +234,7 @@ final class LibraryStore: ObservableObject {
         storageDirectory.appendingPathComponent(item.visibleFilename)
     }
 
-    /// Creates an NSItemProvider backed by the clean, human-readable PNG in ~/Pictures/SnapVault/
+    /// Creates an NSItemProvider backed by the clean, human-readable PNG in ~/Pictures/SnapperVault/
     /// for drag-and-drop into Slack, Mail, Notes, Chrome, Figma, or Finder.
     func dragItemProvider(for item: CaptureItem) -> NSItemProvider {
         let url = renderedFileURL(for: item)

@@ -12,7 +12,7 @@ enum CaptureError: LocalizedError {
     var errorDescription: String? {
         switch self {
         case .permissionDenied:
-            return "Screen Recording permission is required. Enable SnapVault in System Settings → Privacy & Security → Screen & System Audio Recording."
+            return "Screen Recording permission is required. Enable SnapperVault in System Settings → Privacy & Security → Screen & System Audio Recording."
         case .noDisplayFound:
             return "No active display found."
         case .emptySelection:

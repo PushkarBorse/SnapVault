@@ -2,17 +2,17 @@
 import PackageDescription
 
 let package = Package(
-    name: "SnapVault",
+    name: "SnapperVault",
     platforms: [
         .macOS(.v14)
     ],
     products: [
-        .executable(name: "SnapVault", targets: ["SnapVault"])
+        .executable(name: "SnapperVault", targets: ["SnapperVault"])
     ],
     targets: [
         .executableTarget(
-            name: "SnapVault",
-            path: "Sources/SnapVault",
+            name: "SnapperVault",
+            path: "Sources/SnapperVault",
             linkerSettings: [
                 .linkedFramework("AppKit"),
                 .linkedFramework("SwiftUI"),

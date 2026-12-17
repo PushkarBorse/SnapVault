@@ -370,7 +370,7 @@ struct MainWindowView: View {
                 .foregroundStyle(.secondary)
             Text("No Screenshots Yet")
                 .font(.title2.bold())
-            Text("Press \(settings.combo(for: .regionCapture).displayString) for Region Capture, \(settings.combo(for: .scrollCapture).displayString) for Scroll Capture, or \(settings.combo(for: .fullScreenCapture).displayString) for Full Screen.\nAll captures auto-save to ~/Pictures/SnapVault.")
+            Text("Press \(settings.combo(for: .regionCapture).displayString) for Region Capture, \(settings.combo(for: .scrollCapture).displayString) for Scroll Capture, or \(settings.combo(for: .fullScreenCapture).displayString) for Full Screen.\nAll captures auto-save to ~/Pictures/SnapperVault.")
                 .multilineTextAlignment(.center)
                 .foregroundStyle(.secondary)
             HStack(spacing: 10) {
