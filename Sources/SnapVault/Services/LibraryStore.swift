@@ -144,6 +144,31 @@ final class LibraryStore: ObservableObject {
         return storageDirectory.appendingPathComponent(item.originalFilename)
     }
 
+    /// Creates an NSItemProvider backed by a clean, human-readable PNG filename
+    /// for drag-and-drop into Slack, Mail, Notes, Chrome, Figma, or Finder.
+    func dragItemProvider(for item: CaptureItem) -> NSItemProvider {
+        let sourceURL = renderedFileURL(for: item)
+        let safeTitle = item.title
+            .replacingOccurrences(of: "/", with: "-")
+            .replacingOccurrences(of: ":", with: ".")
+        let tempDir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("SnapVaultDrag", isDirectory: true)
+        try? FileManager.default.createDirectory(at: tempDir, withIntermediateDirectories: true)
+        let friendlyURL = tempDir.appendingPathComponent("\(safeTitle).png")
+        try? FileManager.default.removeItem(at: friendlyURL)
+
+        if (try? FileManager.default.copyItem(at: sourceURL, to: friendlyURL)) != nil,
+           let provider = NSItemProvider(contentsOf: friendlyURL) {
+            provider.suggestedName = "\(safeTitle).png"
+            return provider
+        }
+        if let provider = NSItemProvider(contentsOf: sourceURL) {
+            provider.suggestedName = "\(safeTitle).png"
+            return provider
+        }
+        return NSItemProvider()
+    }
+
     func updateItem(_ id: UUID, recordUndo: Bool = true, mutate: (inout CaptureItem) -> Void) {
         guard let idx = items.firstIndex(where: { $0.id == id }) else { return }
         if recordUndo {

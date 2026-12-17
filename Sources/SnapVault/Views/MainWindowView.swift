@@ -91,9 +91,21 @@ struct MainWindowView: View {
 
             Divider().frame(height: 22)
 
-            if editorState.selectedTool == .blur {
+            let selectedAnnotation: Annotation? = {
+                guard let item = store.selectedItem,
+                      let annID = editorState.selectedAnnotationID else { return nil }
+                return item.annotations.first(where: { $0.id == annID })
+            }()
+
+            if editorState.selectedTool == .blur || selectedAnnotation?.kind == .blur {
                 // Blur / Pixelate style & strength controls
-                Picker("", selection: $editorState.blurStyle) {
+                Picker("", selection: Binding(
+                    get: { selectedAnnotation?.effectiveBlurStyle ?? editorState.blurStyle },
+                    set: { newStyle in
+                        editorState.blurStyle = newStyle
+                        updateSelectedAnnotation { $0.blurStyle = newStyle }
+                    }
+                )) {
                     ForEach(BlurStyle.allCases) { style in
                         Text(style.rawValue).tag(style)
                     }
@@ -103,7 +115,13 @@ struct MainWindowView: View {
                 .frame(width: 130)
                 .help("Redaction style: Gaussian Blur or Pixelate")
 
-                Picker("", selection: $editorState.blurIntensity) {
+                Picker("", selection: Binding(
+                    get: { selectedAnnotation?.effectiveBlurIntensity ?? editorState.blurIntensity },
+                    set: { newIntensity in
+                        editorState.blurIntensity = newIntensity
+                        updateSelectedAnnotation { $0.blurIntensity = newIntensity }
+                    }
+                )) {
                     Text("Light").tag(12.0)
                     Text("Med").tag(24.0)
                     Text("Strong").tag(42.0)
@@ -116,21 +134,29 @@ struct MainWindowView: View {
                 // Color swatches
                 HStack(spacing: 5) {
                     ForEach(CodableColor.presets, id: \.self) { color in
+                        let activeColor = selectedAnnotation?.color ?? editorState.selectedColor
                         Circle()
                             .fill(color.swiftUIColor)
                             .frame(width: 16, height: 16)
                             .overlay(
                                 Circle()
-                                    .stroke(editorState.selectedColor == color ? Color.accentColor : Color.gray.opacity(0.4), lineWidth: editorState.selectedColor == color ? 2.5 : 1)
+                                    .stroke(activeColor == color ? Color.accentColor : Color.gray.opacity(0.4), lineWidth: activeColor == color ? 2.5 : 1)
                             )
                             .onTapGesture {
                                 editorState.selectedColor = color
+                                updateSelectedAnnotation { $0.color = color }
                             }
                     }
                 }
 
                 // Stroke width
-                Picker("", selection: $editorState.lineWidth) {
+                Picker("", selection: Binding(
+                    get: { selectedAnnotation?.lineWidth ?? editorState.lineWidth },
+                    set: { newWidth in
+                        editorState.lineWidth = newWidth
+                        updateSelectedAnnotation { $0.lineWidth = newWidth }
+                    }
+                )) {
                     Text("Thin").tag(2.5)
                     Text("Med").tag(4.0)
                     Text("Bold").tag(7.0)
@@ -144,14 +170,23 @@ struct MainWindowView: View {
             // Edit / Export actions for active item
             if let item = store.selectedItem {
                 HStack(spacing: 6) {
-                    if let annID = editorState.selectedAnnotationID {
+                    if let selAnn = selectedAnnotation {
+                        if selAnn.kind == .text {
+                            Button {
+                                editorState.beginEditingText(selAnn)
+                            } label: {
+                                Image(systemName: "pencil")
+                            }
+                            .help("Edit text callout (or double-click in Select mode)")
+                        }
+
                         Button(role: .destructive) {
-                            store.updateItem(item.id) { $0.annotations.removeAll { $0.id == annID } }
+                            store.updateItem(item.id) { $0.annotations.removeAll { $0.id == selAnn.id } }
                             editorState.selectedAnnotationID = nil
                         } label: {
                             Image(systemName: "trash")
                         }
-                        .help("Delete selected annotation")
+                        .help("Delete selected annotation (⌫)")
                     }
 
                     if item.cropRect != nil {
@@ -206,6 +241,20 @@ struct MainWindowView: View {
                     }
                     .buttonStyle(.bordered)
                     .help("Reveal in Finder")
+
+                    Label("Drag", systemImage: "arrow.up.forward.square")
+                        .font(.system(size: 12, weight: .medium))
+                        .padding(.horizontal, 8)
+                        .padding(.vertical, 4)
+                        .background(Color.secondary.opacity(0.14), in: RoundedRectangle(cornerRadius: 6))
+                        .overlay(
+                            RoundedRectangle(cornerRadius: 6)
+                                .stroke(Color.secondary.opacity(0.28), lineWidth: 1)
+                        )
+                        .help("Drag screenshot directly into Slack, Mail, Notes, or Finder")
+                        .onDrag {
+                            store.dragItemProvider(for: item)
+                        }
                 }
             }
 
@@ -267,6 +316,9 @@ struct MainWindowView: View {
                         .onTapGesture {
                             store.selectedID = item.id
                         }
+                        .onDrag {
+                            store.dragItemProvider(for: item)
+                        }
                         .contextMenu {
                             Button("Copy Image") { store.copyToClipboard(item) }
                             Button("Save As…") {
@@ -312,6 +364,16 @@ struct MainWindowView: View {
             .padding(.top, 4)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
+    }
+
+    private func updateSelectedAnnotation(_ mutate: (inout Annotation) -> Void) {
+        guard let item = store.selectedItem,
+              let annID = editorState.selectedAnnotationID else { return }
+        store.updateItem(item.id) { capture in
+            if let idx = capture.annotations.firstIndex(where: { $0.id == annID }) {
+                mutate(&capture.annotations[idx])
+            }
+        }
     }
 }
 
