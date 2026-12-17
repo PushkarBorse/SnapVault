@@ -36,7 +36,7 @@ final class EditorState: ObservableObject {
     var lastTapAnnotationID: UUID?
     var lastTapDate: Date?
 
-    // Keyboard monitor for Delete/Backspace/Escape
+    // Keyboard monitor for Delete/Backspace/Escape and single-key tool shortcuts
     private var keyMonitor: Any?
 
     func beginEditingText(_ annotation: Annotation) {
@@ -46,7 +46,11 @@ final class EditorState: ObservableObject {
         showTextPrompt = true
     }
 
-    func installKeyMonitor(onDelete: @escaping () -> Void, onEscape: @escaping () -> Void) {
+    func installKeyMonitor(
+        onDelete: @escaping () -> Void,
+        onEscape: @escaping () -> Void,
+        onSelectTool: @escaping (AnnotationTool) -> Void
+    ) {
         removeKeyMonitor()
         keyMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
             guard let self else { return event }
@@ -63,6 +67,21 @@ final class EditorState: ObservableObject {
                 if self.selectedAnnotationID != nil {
                     onEscape()
                     return nil
+                }
+            } else {
+                // Single-key tool switching when no modifier keys are pressed.
+                let mods = event.modifierFlags.intersection([.command, .control, .option])
+                if mods.isEmpty, let chars = event.charactersIgnoringModifiers?.lowercased() {
+                    switch chars {
+                    case "v": onSelectTool(.select); return nil
+                    case "r": onSelectTool(.rectangle); return nil
+                    case "a": onSelectTool(.arrow); return nil
+                    case "h": onSelectTool(.highlighter); return nil
+                    case "t": onSelectTool(.text); return nil
+                    case "b": onSelectTool(.blur); return nil
+                    case "c": onSelectTool(.crop); return nil
+                    default: break
+                    }
                 }
             }
             return event
@@ -95,10 +114,12 @@ struct EditorCanvasView: View {
                     let scaleBase = max(1.0, min(displaySize.width, displaySize.height) / 800.0)
 
                     ZStack(alignment: .topLeading) {
-                        // Base image
+                        // Base image + main canvas drag/draw gesture
                         Image(nsImage: baseNSImage)
                             .resizable()
                             .frame(width: displaySize.width, height: displaySize.height)
+                            .contentShape(Rectangle())
+                            .gesture(makeCanvasDragGesture(displaySize: displaySize))
 
                         // Existing annotations (substituting live preview while moving/resizing)
                         ForEach(item.annotations) { annotation in
@@ -144,12 +165,21 @@ struct EditorCanvasView: View {
                         } else if let crop = item.cropRect, crop.isValid {
                             CropOverlayView(cropRect: crop, canvasSize: displaySize)
                         }
+
+                        // Interactive resize handles for the currently selected annotation
+                        // (active in ALL tool modes so you can tweak corners/endpoints immediately!)
+                        if let selID = editorState.selectedAnnotationID,
+                           let baseSel = item.annotations.first(where: { $0.id == selID }) {
+                            let activeAnn = (editorState.previewAnnotation?.id == selID)
+                                ? (editorState.previewAnnotation ?? baseSel)
+                                : baseSel
+                            selectedHandlesLayer(for: activeAnn, original: baseSel, displaySize: displaySize)
+                        }
                     }
                     .frame(width: displaySize.width, height: displaySize.height)
+                    .coordinateSpace(name: "editorCanvas")
                     .clipShape(RoundedRectangle(cornerRadius: 4))
                     .shadow(color: .black.opacity(0.28), radius: 10, y: 4)
-                    .contentShape(Rectangle())
-                    .gesture(makeDragGesture(displaySize: displaySize))
                     .contextMenu {
                         if let selID = editorState.selectedAnnotationID,
                            let selAnn = item.annotations.first(where: { $0.id == selID }) {
@@ -200,7 +230,8 @@ struct EditorCanvasView: View {
         .onAppear {
             editorState.installKeyMonitor(
                 onDelete: { deleteSelectedAnnotation() },
-                onEscape: { editorState.selectedAnnotationID = nil }
+                onEscape: { editorState.selectedAnnotationID = nil },
+                onSelectTool: { tool in editorState.selectedTool = tool }
             )
         }
         .onDisappear {
@@ -230,14 +261,99 @@ struct EditorCanvasView: View {
         }
     }
 
+    @ViewBuilder
+    private func selectedHandlesLayer(
+        for activeAnn: Annotation,
+        original: Annotation,
+        displaySize: CGSize
+    ) -> some View {
+        let startPx = activeAnn.start.toPixelPoint(imageSize: displaySize)
+        let endPx = activeAnn.end.toPixelPoint(imageSize: displaySize)
+        let rect = activeAnn.boundingRect
+        let px = rect.toPixelRect(imageSize: displaySize)
+
+        switch activeAnn.kind {
+        case .arrow:
+            DraggableHandle(
+                position: startPx,
+                onDragChanged: { pt in
+                    var updated = editorState.previewAnnotation ?? original
+                    updated.start = NormalizedPoint.fromPixelPoint(pt, imageSize: displaySize)
+                    editorState.previewAnnotation = updated
+                },
+                onDragEnded: { pt in
+                    var updated = editorState.previewAnnotation ?? original
+                    updated.start = NormalizedPoint.fromPixelPoint(pt, imageSize: displaySize)
+                    commitPreviewAnnotation(updated)
+                }
+            )
+            DraggableHandle(
+                position: endPx,
+                onDragChanged: { pt in
+                    var updated = editorState.previewAnnotation ?? original
+                    updated.end = NormalizedPoint.fromPixelPoint(pt, imageSize: displaySize)
+                    editorState.previewAnnotation = updated
+                },
+                onDragEnded: { pt in
+                    var updated = editorState.previewAnnotation ?? original
+                    updated.end = NormalizedPoint.fromPixelPoint(pt, imageSize: displaySize)
+                    commitPreviewAnnotation(updated)
+                }
+            )
+
+        case .rectangle, .highlighter, .blur:
+            let origRect = original.boundingRect
+            let corners: [(CGPoint, NormalizedPoint)] = [
+                (CGPoint(x: px.minX, y: px.minY), NormalizedPoint(x: origRect.maxX, y: origRect.maxY)),
+                (CGPoint(x: px.maxX, y: px.minY), NormalizedPoint(x: origRect.minX, y: origRect.maxY)),
+                (CGPoint(x: px.minX, y: px.maxY), NormalizedPoint(x: origRect.maxX, y: origRect.minY)),
+                (CGPoint(x: px.maxX, y: px.maxY), NormalizedPoint(x: origRect.minX, y: origRect.minY))
+            ]
+            ForEach(0..<corners.count, id: \.self) { idx in
+                let (pos, anchor) = corners[idx]
+                DraggableHandle(
+                    position: pos,
+                    onDragChanged: { pt in
+                        var updated = editorState.previewAnnotation ?? original
+                        updated.start = anchor
+                        updated.end = NormalizedPoint.fromPixelPoint(pt, imageSize: displaySize)
+                        editorState.previewAnnotation = updated
+                    },
+                    onDragEnded: { pt in
+                        var updated = editorState.previewAnnotation ?? original
+                        updated.start = anchor
+                        updated.end = NormalizedPoint.fromPixelPoint(pt, imageSize: displaySize)
+                        commitPreviewAnnotation(updated)
+                    }
+                )
+            }
+
+        case .text:
+            EmptyView()
+        }
+    }
+
+    private func commitPreviewAnnotation(_ updated: Annotation) {
+        if let currentItemID = store.selectedItem?.id {
+            store.updateItem(currentItemID) { capture in
+                if let idx = capture.annotations.firstIndex(where: { $0.id == updated.id }) {
+                    capture.annotations[idx] = updated
+                }
+            }
+        }
+        editorState.previewAnnotation = nil
+        editorState.activeManipulation = nil
+    }
+
     private func deleteSelectedAnnotation() {
-        guard let annID = editorState.selectedAnnotationID else { return }
-        store.updateItem(item.id) { $0.annotations.removeAll { $0.id == annID } }
+        guard let annID = editorState.selectedAnnotationID,
+              let currentItemID = store.selectedItem?.id else { return }
+        store.updateItem(currentItemID) { $0.annotations.removeAll { $0.id == annID } }
         editorState.selectedAnnotationID = nil
     }
 
-    private func makeDragGesture(displaySize: CGSize) -> some Gesture {
-        DragGesture(minimumDistance: 0)
+    private func makeCanvasDragGesture(displaySize: CGSize) -> some Gesture {
+        DragGesture(minimumDistance: 0, coordinateSpace: .named("editorCanvas"))
             .onChanged { value in
                 let start = NormalizedPoint.fromPixelPoint(value.startLocation, imageSize: displaySize)
                 let current = NormalizedPoint.fromPixelPoint(value.location, imageSize: displaySize)
@@ -246,13 +362,30 @@ struct EditorCanvasView: View {
                     return
                 }
 
+                // In Select mode, OR when dragging the body of the currently selected annotation, move it.
                 if editorState.selectedTool == .select {
-                    handleSelectDragChanged(
-                        startPixel: value.startLocation,
-                        start: start,
-                        current: current,
-                        displaySize: displaySize
+                    handleMoveDragChanged(start: start, current: current, allowSelectingAny: true)
+                    return
+                }
+
+                if editorState.activeManipulation != nil {
+                    handleMoveDragChanged(start: start, current: current, allowSelectingAny: false)
+                    return
+                }
+
+                // If user starts dragging inside an already-selected annotation's body (except crop), move it.
+                if editorState.selectedTool != .crop,
+                   editorState.dragStart == nil,
+                   let selID = editorState.selectedAnnotationID,
+                   let selAnn = item.annotations.first(where: { $0.id == selID }),
+                   hitTestSingle(selAnn, at: start) {
+                    editorState.activeManipulation = .move(
+                        id: selID,
+                        originalStart: selAnn.start,
+                        originalEnd: selAnn.end
                     )
+                    editorState.previewAnnotation = selAnn
+                    handleMoveDragChanged(start: start, current: current, allowSelectingAny: false)
                     return
                 }
 
@@ -270,12 +403,19 @@ struct EditorCanvasView: View {
                     editorState.previewAnnotation = nil
                 }
 
-                if editorState.selectedTool == .select {
-                    handleSelectDragEnded(start: start, end: end)
+                if editorState.activeManipulation != nil || editorState.selectedTool == .select {
+                    handleMoveDragEnded(start: start, end: end)
                     return
                 }
 
                 if editorState.selectedTool == .text {
+                    // Clicking an existing text callout in Text mode opens it for editing instead of stacking a new one.
+                    if let hitID = hitTestAnnotation(at: start),
+                       let hitAnn = item.annotations.first(where: { $0.id == hitID && $0.kind == .text }) {
+                        editorState.selectedAnnotationID = hitID
+                        editorState.beginEditingText(hitAnn)
+                        return
+                    }
                     editorState.editingTextAnnotationID = nil
                     editorState.pendingTextPoint = start
                     editorState.pendingTextValue = ""
@@ -284,7 +424,15 @@ struct EditorCanvasView: View {
                 }
 
                 let dist = hypot(end.x - start.x, end.y - start.y)
-                guard dist > 0.006 else { return }
+                if dist <= 0.006 {
+                    // Short click in a drawing tool selects an existing annotation under the cursor (or deselects).
+                    let hitID = hitTestAnnotation(at: end)
+                    editorState.selectedAnnotationID = hitID
+                    if let hitID, let hitAnn = item.annotations.first(where: { $0.id == hitID }) {
+                        syncToolbarToAnnotation(hitAnn)
+                    }
+                    return
+                }
 
                 if editorState.selectedTool == .crop {
                     let rect = NormalizedRect.from(start: start, end: end)
@@ -311,21 +459,14 @@ struct EditorCanvasView: View {
             }
     }
 
-    private func handleSelectDragChanged(
-        startPixel: CGPoint,
+    private func handleMoveDragChanged(
         start: NormalizedPoint,
         current: NormalizedPoint,
-        displaySize: CGSize
+        allowSelectingAny: Bool
     ) {
-        if editorState.activeManipulation == nil {
-            // 1. Check resize handles on currently selected annotation first.
-            if let selID = editorState.selectedAnnotationID,
-               let selAnn = item.annotations.first(where: { $0.id == selID }),
-               let handleManip = hitTestHandle(for: selAnn, atPixel: startPixel, displaySize: displaySize) {
-                editorState.activeManipulation = handleManip
-                editorState.previewAnnotation = selAnn
-            } else if let hitID = hitTestAnnotation(at: start),
-                      let hitAnn = item.annotations.first(where: { $0.id == hitID }) {
+        if editorState.activeManipulation == nil, allowSelectingAny {
+            if let hitID = hitTestAnnotation(at: start),
+               let hitAnn = item.annotations.first(where: { $0.id == hitID }) {
                 editorState.selectedAnnotationID = hitID
                 syncToolbarToAnnotation(hitAnn)
                 editorState.activeManipulation = .move(
@@ -339,37 +480,23 @@ struct EditorCanvasView: View {
             }
         }
 
-        guard let manip = editorState.activeManipulation,
+        guard case .move(_, let origStart, let origEnd) = editorState.activeManipulation,
               var updated = editorState.previewAnnotation else { return }
 
-        switch manip {
-        case .move(_, let origStart, let origEnd):
-            let rawDX = current.x - start.x
-            let rawDY = current.y - start.y
-            let minX = min(origStart.x, origEnd.x)
-            let maxX = max(origStart.x, origEnd.x)
-            let minY = min(origStart.y, origEnd.y)
-            let maxY = max(origStart.y, origEnd.y)
-            let dx = max(-minX, min(1.0 - maxX, rawDX))
-            let dy = max(-minY, min(1.0 - maxY, rawDY))
-            updated.start = NormalizedPoint(x: origStart.x + dx, y: origStart.y + dy)
-            updated.end = NormalizedPoint(x: origEnd.x + dx, y: origEnd.y + dy)
-
-        case .resizeStart:
-            updated.start = current
-
-        case .resizeEnd:
-            updated.end = current
-
-        case .resizeCorner(_, _, let anchor):
-            updated.start = anchor
-            updated.end = current
-        }
-
+        let rawDX = current.x - start.x
+        let rawDY = current.y - start.y
+        let minX = min(origStart.x, origEnd.x)
+        let maxX = max(origStart.x, origEnd.x)
+        let minY = min(origStart.y, origEnd.y)
+        let maxY = max(origStart.y, origEnd.y)
+        let dx = max(-minX, min(1.0 - maxX, rawDX))
+        let dy = max(-minY, min(1.0 - maxY, rawDY))
+        updated.start = NormalizedPoint(x: origStart.x + dx, y: origStart.y + dy)
+        updated.end = NormalizedPoint(x: origEnd.x + dx, y: origEnd.y + dy)
         editorState.previewAnnotation = updated
     }
 
-    private func handleSelectDragEnded(start: NormalizedPoint, end: NormalizedPoint) {
+    private func handleMoveDragEnded(start: NormalizedPoint, end: NormalizedPoint) {
         let movedDist = hypot(end.x - start.x, end.y - start.y)
 
         if let finalAnn = editorState.previewAnnotation, movedDist > 0.002 {
@@ -383,7 +510,7 @@ struct EditorCanvasView: View {
             return
         }
 
-        // Click (no meaningful drag): select or double-click to edit text.
+        // Click (no drag): select or double-click to edit text.
         let hitID = hitTestAnnotation(at: end)
         editorState.selectedAnnotationID = hitID
 
@@ -393,7 +520,7 @@ struct EditorCanvasView: View {
             if ann.kind == .text,
                editorState.lastTapAnnotationID == hitID,
                let lastDate = editorState.lastTapDate,
-               now.timeIntervalSince(lastDate) < 0.38 {
+               now.timeIntervalSince(lastDate) < 0.4 {
                 editorState.lastTapAnnotationID = nil
                 editorState.lastTapDate = nil
                 editorState.beginEditingText(ann)
@@ -416,46 +543,6 @@ struct EditorCanvasView: View {
         }
     }
 
-    private func hitTestHandle(
-        for ann: Annotation,
-        atPixel pt: CGPoint,
-        displaySize: CGSize
-    ) -> ActiveManipulation? {
-        let threshold: CGFloat = 14.0
-
-        switch ann.kind {
-        case .arrow:
-            let s = ann.start.toPixelPoint(imageSize: displaySize)
-            let e = ann.end.toPixelPoint(imageSize: displaySize)
-            if hypot(pt.x - s.x, pt.y - s.y) <= threshold {
-                return .resizeStart(id: ann.id)
-            }
-            if hypot(pt.x - e.x, pt.y - e.y) <= threshold {
-                return .resizeEnd(id: ann.id)
-            }
-            return nil
-
-        case .rectangle, .highlighter, .blur:
-            let rect = ann.boundingRect
-            let px = rect.toPixelRect(imageSize: displaySize)
-            let corners: [(ResizeCorner, CGPoint, NormalizedPoint)] = [
-                (.topLeft, CGPoint(x: px.minX, y: px.minY), NormalizedPoint(x: rect.maxX, y: rect.maxY)),
-                (.topRight, CGPoint(x: px.maxX, y: px.minY), NormalizedPoint(x: rect.minX, y: rect.maxY)),
-                (.bottomLeft, CGPoint(x: px.minX, y: px.maxY), NormalizedPoint(x: rect.maxX, y: rect.minY)),
-                (.bottomRight, CGPoint(x: px.maxX, y: px.maxY), NormalizedPoint(x: rect.minX, y: rect.minY))
-            ]
-            for (corner, cornerPx, anchor) in corners {
-                if hypot(pt.x - cornerPx.x, pt.y - cornerPx.y) <= threshold {
-                    return .resizeCorner(id: ann.id, corner: corner, anchor: anchor)
-                }
-            }
-            return nil
-
-        case .text:
-            return nil
-        }
-    }
-
     private func commitTextAnnotation() {
         let trimmed = editorState.pendingTextValue.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else {
@@ -471,10 +558,11 @@ struct EditorCanvasView: View {
             }
             editorState.selectedAnnotationID = editID
         } else if let pt = editorState.pendingTextPoint {
+            let estWidth = min(0.45, max(0.10, Double(trimmed.count) * 0.013 + 0.04))
             let ann = Annotation(
                 kind: .text,
                 start: pt,
-                end: NormalizedPoint(x: min(1, pt.x + 0.16), y: min(1, pt.y + 0.055)),
+                end: NormalizedPoint(x: min(1, pt.x + estWidth), y: min(1, pt.y + 0.055)),
                 color: editorState.selectedColor,
                 lineWidth: editorState.lineWidth,
                 text: trimmed
@@ -495,14 +583,46 @@ struct EditorCanvasView: View {
 
     private func hitTestAnnotation(at pt: NormalizedPoint) -> UUID? {
         for ann in item.annotations.reversed() {
-            let rect = ann.boundingRect
-            let pad = 0.02
-            if pt.x >= rect.minX - pad && pt.x <= rect.maxX + pad &&
-                pt.y >= rect.minY - pad && pt.y <= rect.maxY + pad {
+            if hitTestSingle(ann, at: pt) {
                 return ann.id
             }
         }
         return nil
+    }
+
+    private func hitTestSingle(_ ann: Annotation, at pt: NormalizedPoint) -> Bool {
+        switch ann.kind {
+        case .arrow:
+            return distanceFromPoint(pt, toSegmentStart: ann.start, end: ann.end) <= 0.03
+
+        case .text:
+            let estWidth = max(ann.boundingRect.width, min(0.5, Double(ann.text.count) * 0.013 + 0.05))
+            let estHeight = max(ann.boundingRect.height, 0.055)
+            let pad = 0.015
+            return pt.x >= ann.start.x - pad && pt.x <= ann.start.x + estWidth + pad &&
+                pt.y >= ann.start.y - pad && pt.y <= ann.start.y + estHeight + pad
+
+        case .rectangle, .highlighter, .blur:
+            let rect = ann.boundingRect
+            let pad = 0.02
+            return pt.x >= rect.minX - pad && pt.x <= rect.maxX + pad &&
+                pt.y >= rect.minY - pad && pt.y <= rect.maxY + pad
+        }
+    }
+
+    private func distanceFromPoint(
+        _ p: NormalizedPoint,
+        toSegmentStart a: NormalizedPoint,
+        end b: NormalizedPoint
+    ) -> Double {
+        let dx = b.x - a.x
+        let dy = b.y - a.y
+        let lenSq = dx * dx + dy * dy
+        guard lenSq > 1e-8 else { return hypot(p.x - a.x, p.y - a.y) }
+        let t = max(0, min(1, ((p.x - a.x) * dx + (p.y - a.y) * dy) / lenSq))
+        let projX = a.x + t * dx
+        let projY = a.y + t * dy
+        return hypot(p.x - projX, p.y - projY)
     }
 
     private func annotationKind(for tool: AnnotationTool) -> AnnotationKind? {
@@ -520,6 +640,31 @@ struct EditorCanvasView: View {
         guard imageSize.width > 0, imageSize.height > 0 else { return bounds }
         let ratio = min(bounds.width / imageSize.width, bounds.height / imageSize.height)
         return CGSize(width: imageSize.width * ratio, height: imageSize.height * ratio)
+    }
+}
+
+private struct DraggableHandle: View {
+    let position: CGPoint
+    let onDragChanged: (CGPoint) -> Void
+    let onDragEnded: (CGPoint) -> Void
+
+    var body: some View {
+        Circle()
+            .fill(Color.white)
+            .frame(width: 12, height: 12)
+            .overlay(
+                Circle()
+                    .stroke(Color.accentColor, lineWidth: 2)
+            )
+            .shadow(color: .black.opacity(0.35), radius: 2, y: 1)
+            .padding(6)
+            .contentShape(Circle())
+            .position(position)
+            .gesture(
+                DragGesture(minimumDistance: 0, coordinateSpace: .named("editorCanvas"))
+                    .onChanged { value in onDragChanged(value.location) }
+                    .onEnded { value in onDragEnded(value.location) }
+            )
     }
 }
 
@@ -610,22 +755,17 @@ private struct AnnotationOverlayShape: View {
                     .offset(x: start.x, y: start.y)
             }
 
-            // Selection outline & resize handles
+            // Selection outline (handles are rendered in the interactive top layer)
             if isSelected {
                 switch annotation.kind {
                 case .arrow:
-                    SelectionHandle(position: start)
-                    SelectionHandle(position: end)
+                    EmptyView()
 
                 case .rectangle, .highlighter, .blur:
                     Rectangle()
                         .strokeBorder(Color.accentColor, style: StrokeStyle(lineWidth: 1.5, dash: [5, 3]))
                         .frame(width: max(12, rect.width), height: max(12, rect.height))
                         .position(x: rect.midX, y: rect.midY)
-                    SelectionHandle(position: CGPoint(x: rect.minX, y: rect.minY))
-                    SelectionHandle(position: CGPoint(x: rect.maxX, y: rect.minY))
-                    SelectionHandle(position: CGPoint(x: rect.minX, y: rect.maxY))
-                    SelectionHandle(position: CGPoint(x: rect.maxX, y: rect.maxY))
 
                 case .text:
                     RoundedRectangle(cornerRadius: 8)
@@ -637,22 +777,6 @@ private struct AnnotationOverlayShape: View {
         }
         .frame(width: canvasSize.width, height: canvasSize.height, alignment: .topLeading)
         .allowsHitTesting(false)
-    }
-}
-
-private struct SelectionHandle: View {
-    let position: CGPoint
-
-    var body: some View {
-        Circle()
-            .fill(Color.white)
-            .frame(width: 11, height: 11)
-            .overlay(
-                Circle()
-                    .stroke(Color.accentColor, lineWidth: 2)
-            )
-            .shadow(color: .black.opacity(0.3), radius: 2, y: 1)
-            .position(position)
     }
 }
 
