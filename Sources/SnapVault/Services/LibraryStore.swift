@@ -11,6 +11,7 @@ final class LibraryStore: ObservableObject {
     @Published var statusToast: String?
 
     let storageDirectory: URL
+    let metaDirectory: URL
 
     private var imageCache: [UUID: CGImage] = [:]
     private var renderedCache: [UUID: NSImage] = [:]
@@ -22,6 +23,7 @@ final class LibraryStore: ObservableObject {
         let pictures = FileManager.default.urls(for: .picturesDirectory, in: .userDomainMask).first
             ?? FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Pictures")
         self.storageDirectory = pictures.appendingPathComponent("SnapVault", isDirectory: true)
+        self.metaDirectory = storageDirectory.appendingPathComponent(".meta", isDirectory: true)
         ensureStorageDirectory()
         loadAll()
     }
@@ -47,27 +49,36 @@ final class LibraryStore: ObservableObject {
 
     func ensureStorageDirectory() {
         try? FileManager.default.createDirectory(at: storageDirectory, withIntermediateDirectories: true)
+        try? FileManager.default.createDirectory(at: metaDirectory, withIntermediateDirectories: true)
     }
 
     func loadAll() {
         ensureStorageDirectory()
+        migrateLegacyFilesIfNeeded()
+
         guard let files = try? FileManager.default.contentsOfDirectory(
-            at: storageDirectory,
+            at: metaDirectory,
             includingPropertiesForKeys: [.contentModificationDateKey],
             options: [.skipsHiddenFiles]
         ) else { return }
 
         let decoder = JSONDecoder()
         decoder.dateDecodingStrategy = .iso8601
+        let fm = FileManager.default
 
         var loaded: [CaptureItem] = []
         for file in files where file.pathExtension.lowercased() == "json" {
-            if let data = try? Data(contentsOf: file),
-               let item = try? decoder.decode(CaptureItem.self, from: data) {
-                let pngURL = storageDirectory.appendingPathComponent(item.originalFilename)
-                if FileManager.default.fileExists(atPath: pngURL.path) {
-                    loaded.append(item)
-                }
+            guard let data = try? Data(contentsOf: file),
+                  let item = try? decoder.decode(CaptureItem.self, from: data) else {
+                continue
+            }
+            let visibleURL = storageDirectory.appendingPathComponent(item.visibleFilename)
+            if fm.fileExists(atPath: visibleURL.path) {
+                loaded.append(item)
+            } else {
+                // User deleted the visible PNG in Finder — clean up orphaned metadata automatically.
+                try? fm.removeItem(at: file)
+                try? fm.removeItem(at: metaDirectory.appendingPathComponent(item.metaOriginalFilename))
             }
         }
 
@@ -79,6 +90,77 @@ final class LibraryStore: ObservableObject {
         }
     }
 
+    /// Migrates legacy v0.1–v0.4 flat UUID .json / .png / _edited.png files into
+    /// clean human-readable PNGs in ~/Pictures/SnapVault/ and hidden metadata in .meta/.
+    private func migrateLegacyFilesIfNeeded() {
+        let fm = FileManager.default
+        guard let topFiles = try? fm.contentsOfDirectory(
+            at: storageDirectory,
+            includingPropertiesForKeys: nil,
+            options: [.skipsHiddenFiles]
+        ) else { return }
+
+        let legacyJSONs = topFiles.filter { $0.pathExtension.lowercased() == "json" }
+        guard !legacyJSONs.isEmpty else { return }
+
+        let decoder = JSONDecoder()
+        decoder.dateDecodingStrategy = .iso8601
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
+        encoder.dateEncodingStrategy = .iso8601
+
+        for jsonURL in legacyJSONs {
+            guard let data = try? Data(contentsOf: jsonURL),
+                  var item = try? decoder.decode(CaptureItem.self, from: data) else {
+                continue
+            }
+
+            let legacyOriginalURL = storageDirectory.appendingPathComponent(item.originalFilename)
+            let legacyEditedURL = storageDirectory.appendingPathComponent(item.renderedFilename)
+            guard fm.fileExists(atPath: legacyOriginalURL.path) else {
+                try? fm.removeItem(at: jsonURL)
+                try? fm.removeItem(at: legacyEditedURL)
+                continue
+            }
+
+            let cleanName = makeUniqueVisibleFilename(forTitle: item.title)
+            item.displayFilename = cleanName
+            let visibleURL = storageDirectory.appendingPathComponent(cleanName)
+            let metaOriginalURL = metaDirectory.appendingPathComponent(item.metaOriginalFilename)
+            let metaJSONURL = metaDirectory.appendingPathComponent(item.metadataFilename)
+
+            if item.hasEdits && fm.fileExists(atPath: legacyEditedURL.path) {
+                try? fm.moveItem(at: legacyOriginalURL, to: metaOriginalURL)
+                try? fm.moveItem(at: legacyEditedURL, to: visibleURL)
+            } else {
+                try? fm.moveItem(at: legacyOriginalURL, to: visibleURL)
+                try? fm.removeItem(at: legacyEditedURL)
+            }
+
+            if let encoded = try? encoder.encode(item) {
+                try? encoded.write(to: metaJSONURL, options: .atomic)
+            }
+            try? fm.removeItem(at: jsonURL)
+        }
+    }
+
+    private func makeUniqueVisibleFilename(forTitle title: String) -> String {
+        let safeStem = title
+            .replacingOccurrences(of: "/", with: "-")
+            .replacingOccurrences(of: ":", with: ".")
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        let base = safeStem.isEmpty ? "Screenshot" : safeStem
+        let fm = FileManager.default
+
+        var candidate = "\(base).png"
+        var counter = 2
+        while fm.fileExists(atPath: storageDirectory.appendingPathComponent(candidate).path) {
+            candidate = "\(base) (\(counter)).png"
+            counter += 1
+        }
+        return candidate
+    }
+
     @discardableResult
     func addCapture(image: CGImage, mode: CaptureMode) -> CaptureItem {
         ensureStorageDirectory()
@@ -87,6 +169,7 @@ final class LibraryStore: ObservableObject {
         let formatter = DateFormatter()
         formatter.dateFormat = "yyyy-MM-dd HH.mm.ss"
         let title = "\(mode.rawValue) \(formatter.string(from: now))"
+        let visibleName = makeUniqueVisibleFilename(forTitle: title)
 
         let item = CaptureItem(
             id: id,
@@ -96,12 +179,13 @@ final class LibraryStore: ObservableObject {
             pixelWidth: image.width,
             pixelHeight: image.height,
             annotations: [],
-            cropRect: nil
+            cropRect: nil,
+            displayFilename: visibleName
         )
 
-        let originalURL = storageDirectory.appendingPathComponent(item.originalFilename)
+        let visibleURL = storageDirectory.appendingPathComponent(visibleName)
         if let data = ImageRenderer.pngData(from: image) {
-            try? data.write(to: originalURL, options: .atomic)
+            try? data.write(to: visibleURL, options: .atomic)
         }
 
         imageCache[id] = image
@@ -116,8 +200,11 @@ final class LibraryStore: ObservableObject {
         if let cached = imageCache[item.id] {
             return cached
         }
-        let url = storageDirectory.appendingPathComponent(item.originalFilename)
-        guard let nsImg = NSImage(contentsOf: url),
+        let metaOrigURL = metaDirectory.appendingPathComponent(item.metaOriginalFilename)
+        let sourceURL = FileManager.default.fileExists(atPath: metaOrigURL.path)
+            ? metaOrigURL
+            : storageDirectory.appendingPathComponent(item.visibleFilename)
+        guard let nsImg = NSImage(contentsOf: sourceURL),
               let cgImg = nsImg.cgImage(forProposedRect: nil, context: nil, hints: nil) else {
             return nil
         }
@@ -137,33 +224,15 @@ final class LibraryStore: ObservableObject {
     }
 
     func renderedFileURL(for item: CaptureItem) -> URL {
-        let editedURL = storageDirectory.appendingPathComponent(item.renderedFilename)
-        if item.hasEdits && FileManager.default.fileExists(atPath: editedURL.path) {
-            return editedURL
-        }
-        return storageDirectory.appendingPathComponent(item.originalFilename)
+        storageDirectory.appendingPathComponent(item.visibleFilename)
     }
 
-    /// Creates an NSItemProvider backed by a clean, human-readable PNG filename
+    /// Creates an NSItemProvider backed by the clean, human-readable PNG in ~/Pictures/SnapVault/
     /// for drag-and-drop into Slack, Mail, Notes, Chrome, Figma, or Finder.
     func dragItemProvider(for item: CaptureItem) -> NSItemProvider {
-        let sourceURL = renderedFileURL(for: item)
-        let safeTitle = item.title
-            .replacingOccurrences(of: "/", with: "-")
-            .replacingOccurrences(of: ":", with: ".")
-        let tempDir = FileManager.default.temporaryDirectory
-            .appendingPathComponent("SnapVaultDrag", isDirectory: true)
-        try? FileManager.default.createDirectory(at: tempDir, withIntermediateDirectories: true)
-        let friendlyURL = tempDir.appendingPathComponent("\(safeTitle).png")
-        try? FileManager.default.removeItem(at: friendlyURL)
-
-        if (try? FileManager.default.copyItem(at: sourceURL, to: friendlyURL)) != nil,
-           let provider = NSItemProvider(contentsOf: friendlyURL) {
-            provider.suggestedName = "\(safeTitle).png"
-            return provider
-        }
-        if let provider = NSItemProvider(contentsOf: sourceURL) {
-            provider.suggestedName = "\(safeTitle).png"
+        let url = renderedFileURL(for: item)
+        if let provider = NSItemProvider(contentsOf: url) {
+            provider.suggestedName = item.visibleFilename
             return provider
         }
         return NSItemProvider()
@@ -284,9 +353,9 @@ final class LibraryStore: ObservableObject {
 
     func delete(_ item: CaptureItem) {
         let fm = FileManager.default
-        try? fm.removeItem(at: storageDirectory.appendingPathComponent(item.originalFilename))
-        try? fm.removeItem(at: storageDirectory.appendingPathComponent(item.renderedFilename))
-        try? fm.removeItem(at: storageDirectory.appendingPathComponent(item.metadataFilename))
+        try? fm.removeItem(at: storageDirectory.appendingPathComponent(item.visibleFilename))
+        try? fm.removeItem(at: metaDirectory.appendingPathComponent(item.metaOriginalFilename))
+        try? fm.removeItem(at: metaDirectory.appendingPathComponent(item.metadataFilename))
         imageCache.removeValue(forKey: item.id)
         renderedCache.removeValue(forKey: item.id)
         undoStacks.removeValue(forKey: item.id)
@@ -310,23 +379,36 @@ final class LibraryStore: ObservableObject {
 
     private func persistMetadataAndRendered(_ item: CaptureItem) {
         ensureStorageDirectory()
+        let fm = FileManager.default
         let encoder = JSONEncoder()
         encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
         encoder.dateEncodingStrategy = .iso8601
 
-        let metaURL = storageDirectory.appendingPathComponent(item.metadataFilename)
+        let metaJSONURL = metaDirectory.appendingPathComponent(item.metadataFilename)
         if let data = try? encoder.encode(item) {
-            try? data.write(to: metaURL, options: .atomic)
+            try? data.write(to: metaJSONURL, options: .atomic)
         }
 
-        let editedURL = storageDirectory.appendingPathComponent(item.renderedFilename)
+        let visibleURL = storageDirectory.appendingPathComponent(item.visibleFilename)
+        let metaOrigURL = metaDirectory.appendingPathComponent(item.metaOriginalFilename)
+
         if item.hasEdits, let base = baseImage(for: item) {
+            // Preserve the untouched original in .meta/ before overwriting the visible PNG.
+            if !fm.fileExists(atPath: metaOrigURL.path) {
+                if fm.fileExists(atPath: visibleURL.path) {
+                    try? fm.copyItem(at: visibleURL, to: metaOrigURL)
+                } else if let basePNG = ImageRenderer.pngData(from: base) {
+                    try? basePNG.write(to: metaOrigURL, options: .atomic)
+                }
+            }
             let rendered = ImageRenderer.render(baseImage: base, item: item)
             if let png = ImageRenderer.pngData(from: rendered) {
-                try? png.write(to: editedURL, options: .atomic)
+                try? png.write(to: visibleURL, options: .atomic)
             }
-        } else {
-            try? FileManager.default.removeItem(at: editedURL)
+        } else if fm.fileExists(atPath: metaOrigURL.path) {
+            // All edits removed/undone: restore the untouched original to the visible PNG.
+            try? fm.removeItem(at: visibleURL)
+            try? fm.moveItem(at: metaOrigURL, to: visibleURL)
         }
     }
 }

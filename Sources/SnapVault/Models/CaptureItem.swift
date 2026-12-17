@@ -172,10 +172,16 @@ struct CaptureItem: Identifiable, Codable, Equatable {
     var pixelHeight: Int
     var annotations: [Annotation]
     var cropRect: NormalizedRect?
+    /// Clean human-readable filename stored directly in ~/Pictures/SnapVault/ (e.g. "Region 2026-12-17 23.06.37.png").
+    var displayFilename: String? = nil
 
+    var visibleFilename: String { displayFilename ?? "\(id.uuidString).png" }
+    var metaOriginalFilename: String { "\(id.uuidString)_original.png" }
+    var metadataFilename: String { "\(id.uuidString).json" }
+
+    // Legacy v0.1–v0.4 filenames used during automatic migration
     var originalFilename: String { "\(id.uuidString).png" }
     var renderedFilename: String { "\(id.uuidString)_edited.png" }
-    var metadataFilename: String { "\(id.uuidString).json" }
 
     var hasEdits: Bool {
         !annotations.isEmpty || cropRect != nil
