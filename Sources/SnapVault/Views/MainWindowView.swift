@@ -50,232 +50,250 @@ struct MainWindowView: View {
     }
 
     private var topToolbar: some View {
-        HStack(spacing: 12) {
-            // Capture actions
-            HStack(spacing: 6) {
-                Button(action: onRegionCapture) {
-                    Label("Region", systemImage: "viewfinder")
-                }
-                .buttonStyle(.borderedProminent)
-                .help("Region Capture (\(settings.combo(for: .regionCapture).displayString))")
+        let selectedAnnotation: Annotation? = {
+            guard let item = store.selectedItem,
+                  let annID = editorState.selectedAnnotationID else { return nil }
+            return item.annotations.first(where: { $0.id == annID })
+        }()
 
-                Button(action: onScrollCapture) {
-                    Label("Scroll", systemImage: "arrow.up.and.down.text.horizontal")
-                }
-                .buttonStyle(.bordered)
-                .help("Scroll Capture (\(settings.combo(for: .scrollCapture).displayString))")
-
-                Button(action: onFullScreenCapture) {
-                    Label("Screen", systemImage: "macwindow")
-                }
-                .buttonStyle(.bordered)
-                .help("Full Screen Capture (\(settings.combo(for: .fullScreenCapture).displayString))")
-            }
-
-            Divider().frame(height: 22)
-
-            // Annotation tools
-            HStack(spacing: 4) {
-                ForEach(AnnotationTool.allCases) { tool in
-                    Button {
-                        editorState.selectedTool = tool
-                    } label: {
-                        Image(systemName: tool.systemImage)
-                            .frame(width: 26, height: 24)
-                    }
-                    .buttonStyle(.bordered)
-                    .tint(editorState.selectedTool == tool ? .accentColor : .secondary)
-                    .help("\(tool.rawValue) (\(tool.shortcutHint))")
-                }
-            }
-
-            Divider().frame(height: 22)
-
-            let selectedAnnotation: Annotation? = {
-                guard let item = store.selectedItem,
-                      let annID = editorState.selectedAnnotationID else { return nil }
-                return item.annotations.first(where: { $0.id == annID })
-            }()
-
-            if editorState.selectedTool == .blur || selectedAnnotation?.kind == .blur {
-                // Blur / Pixelate style & strength controls
-                Picker("", selection: Binding(
-                    get: { selectedAnnotation?.effectiveBlurStyle ?? editorState.blurStyle },
-                    set: { newStyle in
-                        editorState.blurStyle = newStyle
-                        updateSelectedAnnotation { $0.blurStyle = newStyle }
-                    }
-                )) {
-                    ForEach(BlurStyle.allCases) { style in
-                        Text(style.rawValue).tag(style)
-                    }
-                }
-                .labelsHidden()
-                .pickerStyle(.segmented)
-                .frame(width: 130)
-                .help("Redaction style: Gaussian Blur or Pixelate")
-
-                Picker("", selection: Binding(
-                    get: { selectedAnnotation?.effectiveBlurIntensity ?? editorState.blurIntensity },
-                    set: { newIntensity in
-                        editorState.blurIntensity = newIntensity
-                        updateSelectedAnnotation { $0.blurIntensity = newIntensity }
-                    }
-                )) {
-                    Text("Light").tag(12.0)
-                    Text("Med").tag(24.0)
-                    Text("Strong").tag(42.0)
-                }
-                .labelsHidden()
-                .pickerStyle(.segmented)
-                .frame(width: 146)
-                .help("Blur / pixelate strength")
-            } else {
-                // Color swatches
-                HStack(spacing: 5) {
-                    ForEach(CodableColor.presets, id: \.self) { color in
-                        let activeColor = selectedAnnotation?.color ?? editorState.selectedColor
-                        Circle()
-                            .fill(color.swiftUIColor)
-                            .frame(width: 16, height: 16)
-                            .overlay(
-                                Circle()
-                                    .stroke(activeColor == color ? Color.accentColor : Color.gray.opacity(0.4), lineWidth: activeColor == color ? 2.5 : 1)
-                            )
-                            .onTapGesture {
-                                editorState.selectedColor = color
-                                updateSelectedAnnotation { $0.color = color }
-                            }
-                    }
-                }
-
-                // Stroke width
-                Picker("", selection: Binding(
-                    get: { selectedAnnotation?.lineWidth ?? editorState.lineWidth },
-                    set: { newWidth in
-                        editorState.lineWidth = newWidth
-                        updateSelectedAnnotation { $0.lineWidth = newWidth }
-                    }
-                )) {
-                    Text("Thin").tag(2.5)
-                    Text("Med").tag(4.0)
-                    Text("Bold").tag(7.0)
-                }
-                .pickerStyle(.segmented)
-                .frame(width: 126)
-            }
-
-            Spacer()
-
-            // Edit / Export actions for active item
-            if let item = store.selectedItem {
+        return VStack(spacing: 0) {
+            // Row 1: Capture actions (left) & Export / App actions (right)
+            HStack(spacing: 8) {
                 HStack(spacing: 6) {
-                    if let selAnn = selectedAnnotation {
-                        if selAnn.kind == .text {
-                            Button {
-                                editorState.beginEditingText(selAnn)
-                            } label: {
-                                Image(systemName: "pencil")
-                            }
-                            .help("Edit text callout (or double-click in Select mode)")
-                        }
-
-                        Button(role: .destructive) {
-                            store.updateItem(item.id) { $0.annotations.removeAll { $0.id == selAnn.id } }
-                            editorState.selectedAnnotationID = nil
-                        } label: {
-                            Image(systemName: "trash")
-                        }
-                        .help("Delete selected annotation (⌫)")
-                    }
-
-                    if item.cropRect != nil {
-                        Button("Reset Crop") {
-                            store.resetCrop(item.id)
-                        }
-                        .buttonStyle(.bordered)
-                    }
-
-                    Button {
-                        store.undo(item.id)
-                    } label: {
-                        Image(systemName: "arrow.uturn.backward")
-                    }
-                    .disabled(!store.canUndo(item.id))
-                    .keyboardShortcut("z", modifiers: [.command])
-                    .help("Undo (⌘Z or ⌃Z)")
-
-                    Button {
-                        store.redo(item.id)
-                    } label: {
-                        Image(systemName: "arrow.uturn.forward")
-                    }
-                    .disabled(!store.canRedo(item.id))
-                    .keyboardShortcut("z", modifiers: [.command, .shift])
-                    .help("Redo (⌘⇧Z or ⌃⇧Z)")
-
-                    Divider().frame(height: 22)
-
-                    Button {
-                        store.copyToClipboard(item)
-                    } label: {
-                        Label("Copy", systemImage: "doc.on.doc")
+                    Button(action: onRegionCapture) {
+                        Label("Region", systemImage: "viewfinder")
                     }
                     .buttonStyle(.borderedProminent)
-                    .keyboardShortcut("c", modifiers: [.command])
-                    .help("Copy flattened PNG to clipboard (⌘C)")
+                    .help("Region Capture (\(settings.combo(for: .regionCapture).displayString))")
 
-                    Button {
-                        store.exportImage(item, defaultFormat: settings.defaultExportFormat, quality: settings.exportQuality)
-                    } label: {
-                        Label("Save As", systemImage: "square.and.arrow.down")
+                    Button(action: onScrollCapture) {
+                        Label("Scroll", systemImage: "arrow.up.and.down.text.horizontal")
                     }
                     .buttonStyle(.bordered)
-                    .keyboardShortcut("s", modifiers: [.command])
-                    .help("Export as PNG, JPEG, WebP, or PDF (⌘S)")
+                    .help("Scroll Capture (\(settings.combo(for: .scrollCapture).displayString))")
 
-                    Button {
-                        store.revealInFinder(item)
-                    } label: {
-                        Image(systemName: "folder")
+                    Button(action: onFullScreenCapture) {
+                        Label("Screen", systemImage: "macwindow")
                     }
                     .buttonStyle(.bordered)
-                    .help("Reveal in Finder")
+                    .help("Full Screen Capture (\(settings.combo(for: .fullScreenCapture).displayString))")
+                }
 
-                    Label("Drag", systemImage: "arrow.up.forward.square")
-                        .font(.system(size: 12, weight: .medium))
-                        .padding(.horizontal, 8)
-                        .padding(.vertical, 4)
-                        .background(Color.secondary.opacity(0.14), in: RoundedRectangle(cornerRadius: 6))
-                        .overlay(
-                            RoundedRectangle(cornerRadius: 6)
-                                .stroke(Color.secondary.opacity(0.28), lineWidth: 1)
-                        )
-                        .help("Drag screenshot directly into Slack, Mail, Notes, or Finder")
-                        .onDrag {
-                            store.dragItemProvider(for: item)
+                Spacer(minLength: 12)
+
+                if let item = store.selectedItem {
+                    HStack(spacing: 6) {
+                        Button {
+                            store.undo(item.id)
+                        } label: {
+                            Image(systemName: "arrow.uturn.backward")
                         }
+                        .disabled(!store.canUndo(item.id))
+                        .keyboardShortcut("z", modifiers: [.command])
+                        .help("Undo (⌘Z or ⌃Z)")
+
+                        Button {
+                            store.redo(item.id)
+                        } label: {
+                            Image(systemName: "arrow.uturn.forward")
+                        }
+                        .disabled(!store.canRedo(item.id))
+                        .keyboardShortcut("z", modifiers: [.command, .shift])
+                        .help("Redo (⌘⇧Z or ⌃⇧Z)")
+
+                        Divider().frame(height: 20)
+
+                        Button {
+                            store.copyToClipboard(item)
+                        } label: {
+                            Label("Copy", systemImage: "doc.on.doc")
+                        }
+                        .buttonStyle(.borderedProminent)
+                        .keyboardShortcut("c", modifiers: [.command])
+                        .help("Copy flattened PNG to clipboard (⌘C)")
+
+                        Button {
+                            store.exportImage(item, defaultFormat: settings.defaultExportFormat, quality: settings.exportQuality)
+                        } label: {
+                            Label("Save As", systemImage: "square.and.arrow.down")
+                        }
+                        .buttonStyle(.bordered)
+                        .keyboardShortcut("s", modifiers: [.command])
+                        .help("Export as PNG, JPEG, WebP, or PDF (⌘S)")
+
+                        Label("Drag", systemImage: "arrow.up.forward.square")
+                            .font(.system(size: 12, weight: .medium))
+                            .padding(.horizontal, 8)
+                            .padding(.vertical, 4)
+                            .background(Color.secondary.opacity(0.14), in: RoundedRectangle(cornerRadius: 6))
+                            .overlay(
+                                RoundedRectangle(cornerRadius: 6)
+                                    .stroke(Color.secondary.opacity(0.28), lineWidth: 1)
+                            )
+                            .help("Drag screenshot directly into Slack, Mail, Notes, or Finder")
+                            .onDrag {
+                                store.dragItemProvider(for: item)
+                            }
+
+                        Button {
+                            store.revealInFinder(item)
+                        } label: {
+                            Image(systemName: "folder")
+                        }
+                        .buttonStyle(.bordered)
+                        .help("Reveal in Finder")
+                    }
+
+                    Divider().frame(height: 20)
+                }
+
+                HStack(spacing: 8) {
+                    Button(action: onOpenSettings) {
+                        Image(systemName: "gearshape")
+                    }
+                    .buttonStyle(.borderless)
+                    .help("Settings (⌘,)")
+
+                    Button {
+                        withAnimation(.easeInOut(duration: 0.15)) {
+                            editorState.showTray.toggle()
+                        }
+                    } label: {
+                        Image(systemName: editorState.showTray ? "rectangle.bottomthird.inset.filled" : "rectangle.bottomthird.inset")
+                    }
+                    .buttonStyle(.borderless)
+                    .help("Toggle Recent Captures Tray")
                 }
             }
+            .padding(.horizontal, 14)
+            .padding(.vertical, 8)
 
-            Button(action: onOpenSettings) {
-                Image(systemName: "gearshape")
-            }
-            .buttonStyle(.borderless)
-            .help("Settings (⌘,)")
+            Divider()
 
-            Button {
-                withAnimation(.easeInOut(duration: 0.15)) {
-                    editorState.showTray.toggle()
+            // Row 2: Annotation tools, style controls, and active selection actions
+            HStack(spacing: 10) {
+                HStack(spacing: 4) {
+                    ForEach(AnnotationTool.allCases) { tool in
+                        Button {
+                            editorState.selectedTool = tool
+                        } label: {
+                            Image(systemName: tool.systemImage)
+                                .frame(width: 26, height: 22)
+                        }
+                        .buttonStyle(.bordered)
+                        .tint(editorState.selectedTool == tool ? .accentColor : .secondary)
+                        .help("\(tool.rawValue) (\(tool.shortcutHint))")
+                    }
                 }
-            } label: {
-                Image(systemName: editorState.showTray ? "rectangle.bottomthird.inset.filled" : "rectangle.bottomthird.inset")
+
+                Divider().frame(height: 20)
+
+                if editorState.selectedTool == .blur || selectedAnnotation?.kind == .blur {
+                    // Blur / Pixelate style & strength controls
+                    Picker("", selection: Binding(
+                        get: { selectedAnnotation?.effectiveBlurStyle ?? editorState.blurStyle },
+                        set: { newStyle in
+                            editorState.blurStyle = newStyle
+                            updateSelectedAnnotation { $0.blurStyle = newStyle }
+                        }
+                    )) {
+                        ForEach(BlurStyle.allCases) { style in
+                            Text(style.rawValue).tag(style)
+                        }
+                    }
+                    .labelsHidden()
+                    .pickerStyle(.segmented)
+                    .frame(width: 130)
+                    .help("Redaction style: Gaussian Blur or Pixelate")
+
+                    Picker("", selection: Binding(
+                        get: { selectedAnnotation?.effectiveBlurIntensity ?? editorState.blurIntensity },
+                        set: { newIntensity in
+                            editorState.blurIntensity = newIntensity
+                            updateSelectedAnnotation { $0.blurIntensity = newIntensity }
+                        }
+                    )) {
+                        Text("Light").tag(12.0)
+                        Text("Med").tag(24.0)
+                        Text("Strong").tag(42.0)
+                    }
+                    .labelsHidden()
+                    .pickerStyle(.segmented)
+                    .frame(width: 146)
+                    .help("Blur / pixelate strength")
+                } else {
+                    // Color swatches
+                    HStack(spacing: 5) {
+                        ForEach(CodableColor.presets, id: \.self) { color in
+                            let activeColor = selectedAnnotation?.color ?? editorState.selectedColor
+                            Circle()
+                                .fill(color.swiftUIColor)
+                                .frame(width: 16, height: 16)
+                                .overlay(
+                                    Circle()
+                                        .stroke(activeColor == color ? Color.accentColor : Color.gray.opacity(0.4), lineWidth: activeColor == color ? 2.5 : 1)
+                                )
+                                .onTapGesture {
+                                    editorState.selectedColor = color
+                                    updateSelectedAnnotation { $0.color = color }
+                                }
+                        }
+                    }
+
+                    // Stroke width
+                    Picker("", selection: Binding(
+                        get: { selectedAnnotation?.lineWidth ?? editorState.lineWidth },
+                        set: { newWidth in
+                            editorState.lineWidth = newWidth
+                            updateSelectedAnnotation { $0.lineWidth = newWidth }
+                        }
+                    )) {
+                        Text("Thin").tag(2.5)
+                        Text("Med").tag(4.0)
+                        Text("Bold").tag(7.0)
+                    }
+                    .labelsHidden()
+                    .pickerStyle(.segmented)
+                    .frame(width: 130)
+                }
+
+                Spacer(minLength: 12)
+
+                if let item = store.selectedItem {
+                    HStack(spacing: 6) {
+                        if let selAnn = selectedAnnotation {
+                            if selAnn.kind == .text {
+                                Button {
+                                    editorState.beginEditingText(selAnn)
+                                } label: {
+                                    Label("Edit Text", systemImage: "pencil")
+                                }
+                                .buttonStyle(.bordered)
+                                .help("Edit text callout (or double-click in Select mode)")
+                            }
+
+                            Button(role: .destructive) {
+                                store.updateItem(item.id) { $0.annotations.removeAll { $0.id == selAnn.id } }
+                                editorState.selectedAnnotationID = nil
+                            } label: {
+                                Label("Delete", systemImage: "trash")
+                            }
+                            .buttonStyle(.bordered)
+                            .help("Delete selected annotation (⌫)")
+                        }
+
+                        if item.cropRect != nil {
+                            Button("Reset Crop") {
+                                store.resetCrop(item.id)
+                            }
+                            .buttonStyle(.bordered)
+                        }
+                    }
+                }
             }
-            .buttonStyle(.borderless)
-            .help("Toggle Recent Captures Tray")
+            .padding(.horizontal, 14)
+            .padding(.vertical, 6)
         }
-        .padding(.horizontal, 12)
-        .padding(.vertical, 8)
         .background(.bar)
     }
 
