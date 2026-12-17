@@ -195,6 +195,7 @@ struct EditorCanvasView: View {
                         }
                     }
                     .frame(width: displaySize.width, height: displaySize.height)
+                    .background(CanvasCursorView(cursor: cursor(for: editorState.selectedTool)))
                     .coordinateSpace(name: "editorCanvas")
                     .clipShape(RoundedRectangle(cornerRadius: 4))
                     .shadow(color: .black.opacity(0.28), radius: 10, y: 4)
@@ -664,10 +665,51 @@ struct EditorCanvasView: View {
         }
     }
 
+    private func cursor(for tool: AnnotationTool) -> NSCursor {
+        switch tool {
+        case .select:
+            return .arrow
+        case .text:
+            return .iBeam
+        case .rectangle, .arrow, .highlighter, .blur, .crop:
+            return .crosshair
+        }
+    }
+
     private func fitSize(imageSize: CGSize, in bounds: CGSize) -> CGSize {
         guard imageSize.width > 0, imageSize.height > 0 else { return bounds }
         let ratio = min(bounds.width / imageSize.width, bounds.height / imageSize.height)
         return CGSize(width: imageSize.width * ratio, height: imageSize.height * ratio)
+    }
+}
+
+private struct CanvasCursorView: NSViewRepresentable {
+    let cursor: NSCursor
+
+    func makeNSView(context: Context) -> CursorNSView {
+        let view = CursorNSView()
+        view.cursor = cursor
+        return view
+    }
+
+    func updateNSView(_ nsView: CursorNSView, context: Context) {
+        if nsView.cursor !== cursor {
+            nsView.cursor = cursor
+            nsView.window?.invalidateCursorRects(for: nsView)
+        }
+    }
+
+    final class CursorNSView: NSView {
+        var cursor: NSCursor = .arrow
+
+        override func hitTest(_ point: NSPoint) -> NSView? {
+            nil
+        }
+
+        override func resetCursorRects() {
+            discardCursorRects()
+            addCursorRect(bounds, cursor: cursor)
+        }
     }
 }
 
