@@ -195,7 +195,7 @@ struct EditorCanvasView: View {
                         }
                     }
                     .frame(width: displaySize.width, height: displaySize.height)
-                    .background(CanvasCursorView(cursor: cursor(for: editorState.selectedTool)))
+                    .overlay(CanvasCursorView(cursor: cursor(for: editorState.selectedTool)))
                     .coordinateSpace(name: "editorCanvas")
                     .clipShape(RoundedRectangle(cornerRadius: 4))
                     .shadow(color: .black.opacity(0.28), radius: 10, y: 4)
@@ -695,20 +695,60 @@ private struct CanvasCursorView: NSViewRepresentable {
     func updateNSView(_ nsView: CursorNSView, context: Context) {
         if nsView.cursor !== cursor {
             nsView.cursor = cursor
-            nsView.window?.invalidateCursorRects(for: nsView)
+            nsView.applyCursorIfInside()
         }
     }
 
     final class CursorNSView: NSView {
         var cursor: NSCursor = .arrow
+        private var trackingAreaRef: NSTrackingArea?
+        private var isMouseInside = false
 
         override func hitTest(_ point: NSPoint) -> NSView? {
             nil
         }
 
-        override func resetCursorRects() {
-            discardCursorRects()
-            addCursorRect(bounds, cursor: cursor)
+        override func updateTrackingAreas() {
+            super.updateTrackingAreas()
+            if let existing = trackingAreaRef {
+                removeTrackingArea(existing)
+            }
+            let options: NSTrackingArea.Options = [
+                .mouseEnteredAndExited,
+                .mouseMoved,
+                .cursorUpdate,
+                .activeInKeyWindow,
+                .inVisibleRect
+            ]
+            let area = NSTrackingArea(rect: .zero, options: options, owner: self, userInfo: nil)
+            addTrackingArea(area)
+            trackingAreaRef = area
+        }
+
+        override func mouseEntered(with event: NSEvent) {
+            isMouseInside = true
+            cursor.set()
+        }
+
+        override func mouseMoved(with event: NSEvent) {
+            isMouseInside = true
+            cursor.set()
+        }
+
+        override func cursorUpdate(with event: NSEvent) {
+            isMouseInside = true
+            cursor.set()
+        }
+
+        override func mouseExited(with event: NSEvent) {
+            isMouseInside = false
+            NSCursor.arrow.set()
+        }
+
+        func applyCursorIfInside() {
+            if isMouseInside {
+                cursor.set()
+            }
         }
     }
 }
