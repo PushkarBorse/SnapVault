@@ -49,6 +49,8 @@ final class EditorState: ObservableObject {
     func installKeyMonitor(
         onDelete: @escaping () -> Void,
         onEscape: @escaping () -> Void,
+        onUndo: @escaping () -> Void,
+        onRedo: @escaping () -> Void,
         onSelectTool: @escaping (AnnotationTool) -> Void
     ) {
         removeKeyMonitor()
@@ -58,6 +60,25 @@ final class EditorState: ObservableObject {
             if let responder = NSApp.keyWindow?.firstResponder, responder is NSTextView || responder is NSText {
                 return event
             }
+            let mods = event.modifierFlags.intersection([.command, .control, .option, .shift])
+            let keyChar = event.charactersIgnoringModifiers?.lowercased()
+
+            // Undo: Control+Z or Command+Z; Redo: Control+Shift+Z or Command+Shift+Z
+            if keyChar == "z" && !mods.contains(.option) {
+                let isCtrlOnly = mods == [.control]
+                let isCmdOnly = mods == [.command]
+                let isCtrlShift = mods == [.control, .shift]
+                let isCmdShift = mods == [.command, .shift]
+                if isCtrlOnly || isCmdOnly {
+                    onUndo()
+                    return nil
+                }
+                if isCtrlShift || isCmdShift {
+                    onRedo()
+                    return nil
+                }
+            }
+
             if event.keyCode == 51 || event.keyCode == 117 { // Delete or Forward Delete
                 if self.selectedAnnotationID != nil {
                     onDelete()
@@ -68,20 +89,17 @@ final class EditorState: ObservableObject {
                     onEscape()
                     return nil
                 }
-            } else {
+            } else if mods.isEmpty, let chars = keyChar {
                 // Single-key tool switching when no modifier keys are pressed.
-                let mods = event.modifierFlags.intersection([.command, .control, .option])
-                if mods.isEmpty, let chars = event.charactersIgnoringModifiers?.lowercased() {
-                    switch chars {
-                    case "v": onSelectTool(.select); return nil
-                    case "r": onSelectTool(.rectangle); return nil
-                    case "a": onSelectTool(.arrow); return nil
-                    case "h": onSelectTool(.highlighter); return nil
-                    case "t": onSelectTool(.text); return nil
-                    case "b": onSelectTool(.blur); return nil
-                    case "c": onSelectTool(.crop); return nil
-                    default: break
-                    }
+                switch chars {
+                case "v": onSelectTool(.select); return nil
+                case "r": onSelectTool(.rectangle); return nil
+                case "a": onSelectTool(.arrow); return nil
+                case "h": onSelectTool(.highlighter); return nil
+                case "t": onSelectTool(.text); return nil
+                case "b": onSelectTool(.blur); return nil
+                case "c": onSelectTool(.crop); return nil
+                default: break
                 }
             }
             return event
@@ -231,6 +249,16 @@ struct EditorCanvasView: View {
             editorState.installKeyMonitor(
                 onDelete: { deleteSelectedAnnotation() },
                 onEscape: { editorState.selectedAnnotationID = nil },
+                onUndo: {
+                    if let currentItemID = store.selectedItem?.id {
+                        store.undo(currentItemID)
+                    }
+                },
+                onRedo: {
+                    if let currentItemID = store.selectedItem?.id {
+                        store.redo(currentItemID)
+                    }
+                },
                 onSelectTool: { tool in editorState.selectedTool = tool }
             )
         }

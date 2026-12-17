@@ -203,7 +203,7 @@ struct MainWindowView: View {
                     }
                     .disabled(!store.canUndo(item.id))
                     .keyboardShortcut("z", modifiers: [.command])
-                    .help("Undo (⌘Z)")
+                    .help("Undo (⌘Z or ⌃Z)")
 
                     Button {
                         store.redo(item.id)
@@ -212,7 +212,7 @@ struct MainWindowView: View {
                     }
                     .disabled(!store.canRedo(item.id))
                     .keyboardShortcut("z", modifiers: [.command, .shift])
-                    .help("Redo (⌘⇧Z)")
+                    .help("Redo (⌘⇧Z or ⌃⇧Z)")
 
                     Divider().frame(height: 22)
 
